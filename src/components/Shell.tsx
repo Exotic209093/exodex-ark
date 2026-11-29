@@ -1,7 +1,6 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { useVersion } from '../hooks';
-import { MAP_NAMES, type MapId, type Version } from '../data';
+import { useMaps } from '../hooks';
 import { HexMark } from './Glyphs';
 
 const SECTIONS = [
@@ -9,19 +8,27 @@ const SECTIONS = [
   { path: 'resources', label: 'Resource maps' },
   { path: 'spawns', label: 'Creature spawns' },
 ] as const;
+type Section = (typeof SECTIONS)[number]['path'];
 
 export default function Shell() {
-  const { version, setVersion } = useVersion();
   const location = useLocation();
   const navigate = useNavigate();
+  const maps = useMaps();
   const [open, setOpen] = useState(false);
-  const [, section, mapParam] = location.pathname.split('/');
-  const currentMap: MapId = mapParam === 'gen2' ? 'gen2' : 'gen1';
-  const inSection = SECTIONS.some((s) => s.path === section);
+  const [, sectionParam, mapParam] = location.pathname.split('/');
+  const section = SECTIONS.find((s) => s.path === sectionParam)?.path ?? null;
+  const [lastMap, setLastMap] = useState('the-island');
+  const currentMap = section && mapParam ? mapParam : lastMap;
 
   useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => { if (section && mapParam) setLastMap(mapParam); }, [section, mapParam]);
 
-  const pickMap = (map: MapId) => navigate(`/${inSection ? section : 'missions'}/${map}`);
+  const hasMissions = (id: string) => (maps?.find((m) => m.id === id)?.missions ?? 0) > 0;
+  const linkFor = (s: Section) => `/${s}/${s === 'missions' && !hasMissions(currentMap) ? 'gen1' : currentMap}`;
+  const pickMap = (id: string) => {
+    const target: Section = section === 'missions' && !hasMissions(id) ? 'resources' : section ?? 'resources';
+    navigate(`/${target}/${id}`);
+  };
 
   return (
     <div className="shell">
@@ -39,41 +46,28 @@ export default function Shell() {
           <nav aria-label="Sections">
             <NavLink to="/" end className="rail-link">Item finder</NavLink>
             {SECTIONS.map((s) => (
-              <NavLink key={s.path} to={`/${s.path}/${currentMap}`} className={() => `rail-link${section === s.path ? ' active' : ''}`}>
+              <NavLink key={s.path} to={linkFor(s.path)} className={() => `rail-link${section === s.path ? ' active' : ''}`}>
                 {s.label}
               </NavLink>
             ))}
           </nav>
 
-          <fieldset className="rail-group">
-            <legend>Map</legend>
-            <div className="segmented segmented-stack">
-              {(['gen1', 'gen2'] as MapId[]).map((m) => (
-                <button key={m} aria-pressed={inSection && currentMap === m} onClick={() => pickMap(m)}>
-                  {MAP_NAMES[m]}
-                </button>
+          <label className="rail-group">
+            <span className="rail-legend">Map</span>
+            <select className="input" value={currentMap} onChange={(e) => pickMap(e.target.value)} disabled={!maps}>
+              {(maps ?? []).map((m) => (
+                <option key={m.id} value={m.id}>{m.name}{section === 'missions' && !m.missions ? ' (no missions)' : ''}</option>
               ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="rail-group">
-            <legend>Game version</legend>
-            <div className="segmented">
-              {(['asa', 'ase'] as Version[]).map((v) => (
-                <button key={v} aria-pressed={version === v} onClick={() => setVersion(v)} title={v === 'asa' ? 'ARK: Survival Ascended' : 'ARK: Survival Evolved'}>
-                  {v.toUpperCase()}
-                </button>
-              ))}
-            </div>
-            <p className="rail-hint">{version === 'asa' ? 'Survival Ascended' : 'Survival Evolved'}</p>
-          </fieldset>
+            </select>
+          </label>
 
           <footer className="rail-foot">
+            <p>All data is for ARK: Survival Evolved.</p>
             <p>
               Data from the <a href="https://ark.wiki.gg/" target="_blank" rel="noreferrer">ARK Wiki</a> contributors,
               under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>.
             </p>
-            <p>Fan-made. Not affiliated with Studio Wildcard.</p>
+            <p>Map images © Studio Wildcard. Fan-made and not affiliated with Studio Wildcard.</p>
           </footer>
         </div>
       </header>

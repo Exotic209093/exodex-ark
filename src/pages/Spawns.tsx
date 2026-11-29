@@ -1,47 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { useAsync, useVersion } from '../hooks';
-import { MAP_NAMES, formatPercent, loadSpawns, type MapId, type SpawnRegion, type Version } from '../data';
-import { LoadError, Loading, Notice } from '../components/Glyphs';
-import MapCanvas, { PointLayer, RectLayer, type Rect } from '../components/MapCanvas';
-import { SPAWN_BUCKETS, bucketFor, colorFor } from '../components/palette';
-import { useIndexVersions } from './useIndexVersions';
+import { useAsync, useMaps } from '../hooks';
+import { loadSpawns, type MapId, type SpawnRegion } from '../data';
+import { LoadError, Loading } from '../components/Glyphs';
+import MapCanvas, { PointLayer, SpawnLayer, areaFit, type SpawnShape } from '../components/MapCanvas';
+import { RARITY, colorFor, rarityLevel } from '../components/palette';
+import AreaTabs from '../components/AreaTabs';
 
 export default function Spawns() {
   const map = useParams().map as MapId;
-  const { version } = useVersion();
-  const available = useIndexVersions(map, 'spawns');
-  const dataVersion: Version | null = available ? (available.includes(version) ? version : available[0] ?? null) : null;
-  const spawns = useAsync(() => (dataVersion ? loadSpawns(map, dataVersion) : Promise.resolve(null)), [map, dataVersion]);
+  const maps = useMaps();
+  const info = maps?.find((m) => m.id === map);
+  const spawns = useAsync(() => loadSpawns(map), [map]);
   const [areaId, setAreaId] = useState('main');
-  if (map !== 'gen1' && map !== 'gen2') return <Navigate to="/spawns/gen1" replace />;
+  if (maps && !info) return <Navigate to="/spawns/the-island" replace />;
 
-  const areas = spawns.status === 'ready' && spawns.data ? spawns.data.areas : [];
+  const areas = spawns.status === 'ready' ? spawns.data.areas : [];
   const area = areas.find((a) => a.id === areaId) ?? areas[0];
 
   return (
     <div className="page mapview">
       <header className="page-head">
-        <h1>{MAP_NAMES[map]} creature spawns</h1>
-        {dataVersion && dataVersion !== version && (
-          <Notice tone="warn">The ARK Wiki has no {version.toUpperCase()} spawn data for this map. Showing {dataVersion.toUpperCase()}.</Notice>
-        )}
-        {areas.length > 1 && (
-          <div className="segmented" role="group" aria-label="Map area">
-            {areas.map((a) => <button key={a.id} aria-pressed={a === area} onClick={() => setAreaId(a.id)}>{a.label}</button>)}
-          </div>
-        )}
+        <h1>{info?.name ?? ''} creature spawns</h1>
+        <AreaTabs areas={areas} active={area?.id} onPick={setAreaId} />
       </header>
-      {(spawns.status === 'loading' || !available) && <Loading />}
+      {spawns.status === 'loading' && <Loading />}
       {spawns.status === 'error' && <LoadError error={spawns.error} />}
-      {area && spawns.status === 'ready' && spawns.data && (
-        <SpawnView key={`${map}-${dataVersion}-${area.id}`} region={area} bgKey={`${map}-${dataVersion}${area.id === 'main' ? '' : `-${area.id}`}`} source={spawns.data.source} />
+      {area && spawns.status === 'ready' && (
+        <SpawnView key={`${map}-${area.id}`} region={area} source={spawns.data.source} />
       )}
     </div>
   );
 }
 
-function SpawnView({ region, bgKey, source }: { region: SpawnRegion; bgKey: string; source: string }) {
+function SpawnView({ region, source }: { region: SpawnRegion; source: string }) {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const creature = params.get('creature');
@@ -55,24 +47,34 @@ function SpawnView({ region, bgKey, source }: { region: SpawnRegion; bgKey: stri
 
   const counts = useMemo(() => {
     const c = new Array(region.creatures.length).fill(0);
-    for (const s of region.spawners) for (const [i] of s.creatures) c[i] += s.areas.reduce((a, x) => a + x.rects.length, 0);
+    for (const s of region.spawners) for (const [i] of s.creatures) c[i] += s.areas.reduce((a, x) => a + x.rects.length + x.points.length, 0);
     return c;
   }, [region]);
 
-  const rects = useMemo<Rect[]>(() => {
+  const alwaysUntameable = creature != null && region.untameable.includes(creature);
+
+  const shapes = useMemo<SpawnShape[]>(() => {
     if (idx < 0) return [];
-    const out: Rect[] = [];
+    const out: { shape: SpawnShape; level: number }[] = [];
     for (const s of region.spawners) {
       const hit = s.creatures.find(([i]) => i === idx);
       if (!hit) continue;
-      const b = bucketFor(hit[1]);
-      for (const a of s.areas) for (const r of a.rects) {
-        out.push({ bounds: r, color: b.color, dashed: a.untameable, tooltip: `${creature}: about ${formatPercent(hit[1])} of spawns here${a.untameable ? ' (untameable)' : ''}` });
+      for (const a of s.areas) {
+        const amount = hit[1] * a.frequency;
+        const note = a.untameable ? '\nCreatures here are not tameable' : alwaysUntameable ? '\nUntameable' : '';
+        for (const r of a.rects) {
+          const level = rarityLevel(amount, Math.abs((r[2] - r[0]) * (r[3] - r[1])) || 1);
+          out.push({ level, shape: { bounds: r, color: RARITY[level].color, dashed: a.untameable, tooltip: `${RARITY[level].label}\nFrom Lat ${r[0]}, Lon ${r[1]}\nTo Lat ${r[2]}, Lon ${r[3]}${note}` } });
+        }
+        for (const p of a.points) {
+          const level = rarityLevel(amount, null);
+          out.push({ level, shape: { bounds: p, color: RARITY[level].color, dashed: a.untameable, tooltip: `${RARITY[level].label}\nLat ${p[0]}, Lon ${p[1]}${note}` } });
+        }
       }
     }
-    // Draw common areas last so they sit on top.
-    return out.sort((x, y) => SPAWN_BUCKETS.findIndex((b) => b.color === x.color) - SPAWN_BUCKETS.findIndex((b) => b.color === y.color));
-  }, [region, idx, creature]);
+    // Rarest first, so common areas draw on top.
+    return out.sort((x, y) => x.level - y.level).map((o) => o.shape);
+  }, [region, idx, alwaysUntameable]);
 
   const q = query.trim().toLowerCase();
   const list = region.creatures.map((name, i) => ({ name, i })).filter((c) => !q || c.name.toLowerCase().includes(q));
@@ -105,16 +107,17 @@ function SpawnView({ region, bgKey, source }: { region: SpawnRegion; bgKey: stri
           </div>
         )}
         <div className="legend" aria-label="Legend">
-          {SPAWN_BUCKETS.map((b) => <p key={b.label}><span className="swatch" style={{ background: b.color }} />{b.label}</p>)}
-          <p><span className="swatch swatch-dashed" />Dashed outline: untameable spawns</p>
-          <p className="muted small">Percentages are the creature’s share of what that spawn zone produces.</p>
+          {alwaysUntameable && <p className="legend-note">{creature} is untameable.</p>}
+          {[...RARITY].reverse().map((b) => <p key={b.label}><span className="swatch" style={{ background: b.color }} />{b.label}</p>)}
+          <p><span className="swatch swatch-dashed" />Dashed outline: not tameable at that spot</p>
+          <p className="muted small">Rarity uses the same formula as the ARK Wiki spawn maps: spawn chance × spawn frequency for the area.</p>
         </div>
         <p className="source">Source: <a href={source} target="_blank" rel="noreferrer">ARK Wiki spawn map</a></p>
       </aside>
-      <MapCanvas backgroundKey={bgKey} className="mapview-map">
-        <RectLayer rects={rects} />
-        {region.markers.filter((m) => markersOn.has(m.id)).map((m, i) => (
-          <PointLayer key={m.id} points={m.parts.flatMap((p) => p.points)} color={colorFor(m, i + 3)} radius={5} label={m.name} />
+      <MapCanvas backgrounds={region.backgrounds} fit={region.id === 'main' ? null : areaFit(region.backgrounds)} className="mapview-map">
+        <SpawnLayer shapes={shapes} />
+        {region.markers.filter((m) => markersOn.has(m.id)).map((m) => (
+          <PointLayer key={m.id} points={m.parts.flatMap((p) => p.points)} color={colorFor(m, region.markers.indexOf(m) + 3)} radius={5} label={m.name} />
         ))}
       </MapCanvas>
       {idx < 0 && <p className="map-hint">Pick a creature to see where it spawns.</p>}

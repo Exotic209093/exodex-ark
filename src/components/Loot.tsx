@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import { useStoredState } from '../hooks';
 import {
   formatChance, formatPercent,
-  type AsaLoot, type Chance, type LootEntry, type LootSection, type Range,
+  type Chance, type LootEntry, type LootSection, type Range,
 } from '../data';
 
 const DIFFS = ['gamma', 'beta', 'alpha'] as const;
@@ -13,7 +13,7 @@ type View = (typeof VIEWS)[number];
 
 const rangeText = (r: Range | null, unit = '') => (r == null ? null : r.min === r.max ? `${r.min}${unit}` : `${r.min}–${r.max}${unit}`);
 
-export function AseLootView({ sections }: { sections: LootSection[] }) {
+export function LootView({ sections }: { sections: LootSection[] }) {
   const [diff, setDiff] = useStoredState<(typeof DIFFS)[number]>('exodex.difficulty', 'alpha', DIFFS);
   const [view, setView] = useStoredState<View>('exodex.lootView', 'overview', VIEWS);
   const id = useId();
@@ -142,46 +142,6 @@ function DetailEntry({ entry }: { entry: LootEntry }) {
           {entry.items.map((it) => <li key={it.name}><span className="chance">{formatPercent(it.share)}</span> {it.name}</li>)}
         </ul>
       )}
-    </details>
-  );
-}
-
-export function AsaLootView({ loot }: { loot: AsaLoot }) {
-  return (
-    <div className="lootbox">
-      <div className="lootbox-body">
-        <p className="loot-intro">The wiki lists Survival Ascended rewards without odds or a split by difficulty. Higher difficulties give better quality.</p>
-        {(loot.signature.length > 0 || loot.alwaysBlueprint.length > 0) && (
-          <>
-            <h4 className="loot-heading">Special drops:</h4>
-            <p>The following items drop more often than in other missions of this type:</p>
-            {loot.signature.map((b) => b.label === 'Featured'
-              ? <NameList key={b.label} items={b.items} />
-              : <NameGroup key={b.label} label={b.label} items={b.items} />)}
-            {loot.alwaysBlueprint.length > 0 && <NameGroup label="Always a blueprint" items={loot.alwaysBlueprint} open />}
-          </>
-        )}
-        {loot.common.length > 0 && (
-          <>
-            <h4 className="loot-heading">Commonly found elsewhere:</h4>
-            <p>The following items drop also in most other missions on the map:</p>
-            {loot.common.map((b) => <NameGroup key={b.label} label={b.label} items={b.items} />)}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function NameList({ items }: { items: string[] }) {
-  return <ul className="chance-list">{items.map((n) => <li key={n}>{n}</li>)}</ul>;
-}
-
-function NameGroup({ label, items, open }: { label: string; items: string[]; open?: boolean }) {
-  return (
-    <details className="loot-group" open={open}>
-      <summary><strong>{label}</strong> <em>({items.length} items)</em></summary>
-      <NameList items={items} />
     </details>
   );
 }

@@ -1,16 +1,18 @@
 # ExoDex Ark
 
-Static fan reference site for ARK: Genesis Part 1 and Part 2: mission rewards by
-difficulty, an item finder, resource node maps and creature spawn maps, with an
-ASA/ASE version toggle. Public site, so data rules below matter.
+Static fan reference site for ARK: Survival Evolved (ASE only; ASA dropped on
+James's request, Nov 2026): Genesis Part 1 and Part 2 mission rewards by
+difficulty, an item finder, and resource + creature spawn maps for every ASE map
+on the real wiki map images. Live at https://exodex-ark.vercel.app (Vercel,
+auto-deploys `main`; PRs get protected previews).
 
 ## Commands
 
 - `npm run dev` / `npm run build` / `npm run preview`
 - `npm run typecheck`
 - `npm test` runs the importer parser tests (`scripts/*.test.mjs`, node:test)
-- `npm run import:wiki` regenerates `public/data/` from ark.wiki.gg (`-- --refresh` bypasses `.cache/wiki`)
-- `npm run report` prints a data-quality summary of `public/data/`
+- `npm run import:wiki` regenerates `public/data/` and `public/maps/` from ark.wiki.gg (`-- --refresh` bypasses `.cache/wiki`; images cache in `.cache/images`)
+- `npm run report` prints a data-quality summary per map
 
 ## Verify
 
@@ -18,22 +20,22 @@ Cheapest first: `npm test`, then `npm run typecheck`, then `npm run build`.
 
 ## Layout
 
-- `scripts/import-wiki.mjs` importer entry; map list (`MAPS`) says which wiki pages feed each map.
-- `scripts/lib/` pure parsers: `wikitext.mjs` (templates), `loot.mjs` (LootTable DSL + ASA summary HTML), `maps.mjs` (DataMaps markers, spawn data), `wiki.mjs` (batched API client with disk cache).
-- `public/data/` generated JSON, committed. Per map: `missions.json`, `loot/<id>.json` (loaded on demand), `resources-<v>.json`, `spawns-<v>.json`. Global `items.json` (item finder index, compact rows) and `index.json`.
-- `src/data.ts` types and loaders. `src/pages/` one per route. `src/components/MapCanvas.tsx` Leaflet in `CRS.Simple`; wiki lat/lon 0–100 map to `[-lat, lon]`.
+- `scripts/import-wiki.mjs` importer entry; `MAPS` lists every map and its areas (Fjordur realms are areas) and which wiki pages feed them.
+- `scripts/lib/` pure parsers: `wikitext.mjs` (templates), `loot.mjs` (LootTable DSL, Overview math), `maps.mjs` (DataMaps include resolution, backgrounds, markers, spawn data), `wiki.mjs` (batched API client with disk cache), `images.mjs` (download + WebP via sharp).
+- `public/data/` generated JSON, committed: `index.json`, `items.json`, and per map `resources.json` / `spawns.json` (each `{ areas: [...] }`), plus `missions.json` and `loot/<id>.json` for gen1/gen2. `public/maps/*.webp` map images.
+- `src/data.ts` types and loaders. `src/pages/` one per route (`/missions/:map`, `/resources/:map`, `/spawns/:map`). `src/components/MapCanvas.tsx` Leaflet in `CRS.Simple`; wiki lat/lon 0–100 map to `[-lat, lon]`; backgrounds placed by their wiki `at` bounds.
 
 ## Wiki data facts
 
-- Mission list: `Template:Genesis: Part 1/Missions` and `Missions (Genesis: Part 2)` ({{Mission}} calls). Mission page `<name> (Genesis: Part N)` has {{Infobox mission}}.
-- Loot: `Loot tables/Genesis: Part N/Missions/<name>`. `===ASE===` holds a weighted per-difficulty {{LootTable}}; `===ASA===` is a summary with no difficulty split or odds. No heading = ASE only.
-- Resources: `Data:Maps/Resources/<map>` (ASE only; no ASA pages exist yet). Gen2 tags `rot0..7` are Space asteroid cycles (labels from `MediaWiki:DataMaps.js`).
-- Spawns: `Data:Maps/Creature Spawns/<map>[/ASA]` gives markers plus `custom.creatureSpawnsPage` pointing at the spawn data. Gen1 ASA has a separate Ocean area. Gen2 has no ASA data yet.
-- Mission coordinates are ASE; ASA map coordinates differ.
+- Mission list: `Template:Genesis: Part 1/Missions` and `Missions (Genesis: Part 2)` ({{Mission}} calls). Mission page `<name> (Genesis: Part N)` has {{Infobox mission}}. ASA-only missions (outposts) are skipped.
+- Loot: `Loot tables/Genesis: Part N/Missions/<name>`; only the `===ASE===` {{LootTable}} is used.
 - Loot "Overview" numbers reproduce `Module:LootTable`: chance = item share × entry share × set share × average rolls. With `splitUnique = yes`, items in `unique` sets are special drops; items also in the shared pool are "bumped". Common drops are grouped by the wiki's Cargo `Items.Category` plus the `GroupRemaps` in `Module:LootTable/i18n`. Check: Shadowmane Prowl Alpha special drops are 4.23% each.
-- `scripts/dev/` holds inspection helpers (`fetch-raw.mjs` saves page source to `.cache/raw/`, `show-overview.mjs <map> <mission-id> <difficulty>`).
+- Resources: `Data:Maps/Resources/<map>`. Spawns: `Data:Maps/Creature Spawns/<map>` (older maps: `<map>/ASE`), whose `custom.creatureSpawnsPage` points at the spawn data. DataMaps pages `include` fragments (obelisks, caves, Fjordur realm presets) that carry markers and backgrounds; `resolveDataMap` merges them.
+- Spawn locations are `[x, y, x2, y2]` / `[x, y]` = lon first (see `MediaWiki:Gadget-CreatureDataMaps.js`); the importer stores lat first. Rarity = min(5, round(1.5·ln(1 + 50·p·f/area))) (points: 2·p·f), p = Σ group.c × member.c. Always-untameable list: `Data:Spawn Map/Shared` → `GeneralUntamability`.
+- Gen2 resource tags `rot0..7` are Space asteroid cycles (labels from `MediaWiki:DataMaps.js`).
+- `scripts/dev/` holds inspection helpers (`fetch-raw.mjs` saves page source to `.cache/raw/`, `show-overview.mjs`, `probe-maps.mjs`).
 
 ## Rules
 
-- Wiki content is CC BY-NC-SA 4.0: keep attribution visible, no ads or paid features on this data.
-- No copyrighted map art or game icons in the repo. Maps draw a grid; viewers may load their own background image (kept in their browser's IndexedDB).
+- Wiki content is CC BY-NC-SA 4.0: keep attribution visible, no ads or paid features.
+- Map images are © Studio Wildcard (wiki tags them `{{Copyright Game}}`, used as fair use). James chose to use them, Nov 2026; keep the site non-commercial with the credit in the sidebar, and remove them if Studio Wildcard asks.

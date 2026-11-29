@@ -2,7 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findTemplates, toPlainText, toNumber, itemListNames } from './lib/wikitext.mjs';
 import { parseLootPage, blueprintMode, groupByCategory, parseGroupRemaps } from './lib/loot.mjs';
-import { normaliseMarkers, normaliseSpawns } from './lib/maps.mjs';
+import { normaliseMarkers, normaliseSpawns, resolveDataMap, normaliseBackgrounds } from './lib/maps.mjs';
+
+test('resolveDataMap merges includes; own backgrounds win', async () => {
+  const pages = {
+    'Map': { include: ['Frag', 'Std'], backgrounds: [{ name: 'Drawn', image: 'own.jpg' }], markers: { 'metal': [{ lat: 1, lon: 1 }] } },
+    'Frag': { backgrounds: [{ name: 'Drawn', image: 'frag.jpg' }], markers: { 'metal': [{ lat: 2, lon: 2 }], 'cave-entrance': [{ lat: 3, lon: 3, name: 'Central Cave', description: 'Holds:\n* {{ItemLink|Artifact of the Clever}}' }] } },
+    'Std': { groups: { metal: { name: 'Metal' } } },
+  };
+  const out = await resolveDataMap('Map', async (t) => pages[t] ?? null);
+  assert.equal(out.backgrounds[0].image, 'own.jpg');
+  assert.equal(out.markers.metal.length, 2);
+  assert.equal(out.groups.metal.name, 'Metal');
+  const cave = normaliseMarkers(out.markers, out.groups).find((l) => l.id === 'cave-entrance');
+  assert.deepEqual(cave.parts[0].points[0], [3, 3, 'Central Cave: Holds: Artifact of the Clever']);
+});
+
+test('normaliseBackgrounds drops Ascended images, puts Drawn first, defaults bounds', () => {
+  const bgs = normaliseBackgrounds([
+    { name: 'Topographic', image: 'topo.jpg', at: [[7.2, 7.2], [92.8, 92.8]] },
+    { name: 'Drawn', image: 'drawn.jpg' },
+    { name: 'Ascended', image: 'Aberration map ASA.jpg' },
+  ]);
+  assert.deepEqual(bgs.map((b) => b.id), ['drawn', 'topographic']);
+  assert.deepEqual(bgs[0].bounds, [[0, 0], [100, 100]]);
+});
 
 test('findTemplates reads nested params and ignores longer template names', () => {
   const text = `{{Missions header}}
@@ -149,16 +173,22 @@ test('normaliseMarkers groups tags under one layer', () => {
   assert.equal(layers.find((l) => l.id === 'obsidian').parts[0].label, 'Obsidian asteroid cycle');
 });
 
-test('normaliseSpawns sums entry shares per creature', () => {
+test('normaliseSpawns uses the wiki probability and x/y (lon/lat) order', () => {
   const out = normaliseSpawns([{
     n: 'S1',
     e: [
-      { n: 'A', c: 3, s: [{ n: 'Dodo', c: 1 }, { n: 'Dodo', c: 0.5 }] },
-      { n: 'B', c: 1, s: [{ n: 'Raptor', c: 1 }, { n: 'Dodo', c: 1 }] },
+      { n: 'A', c: 0.75, s: [{ n: 'Dodo', c: 1 }, { n: 'Dodo', c: 0.5 }] },
+      { n: 'B', c: 0.25, s: [{ n: 'Raptor', c: 1 }, { n: 'Dodo', c: 1 }] },
     ],
-    s: [{ f: 5, l: [[1, 2, 3, 4]], u: 1 }],
+    // Rect is [x1, y1, x2, y2] = [lon1, lat1, lon2, lat2]; point is [x, y].
+    s: [{ f: 5, l: [[10, 20, 30, 40], [55, 66]], u: 1 }],
   }]);
   assert.deepEqual(out.creatures, ['Dodo', 'Raptor']);
-  assert.deepEqual(out.spawners[0].creatures, [[0, 1], [1, 0.25]]);
-  assert.equal(out.spawners[0].areas[0].untameable, true);
+  // Dodo: 0.75×1 + 0.75×0.5 + 0.25×1 = 1.375; Raptor: 0.25×1
+  assert.deepEqual(out.spawners[0].creatures, [[0, 1.375], [1, 0.25]]);
+  const area = out.spawners[0].areas[0];
+  assert.deepEqual(area.rects, [[20, 10, 40, 30]]);
+  assert.deepEqual(area.points, [[66, 55]]);
+  assert.equal(area.untameable, true);
+  assert.equal(area.frequency, 5);
 });

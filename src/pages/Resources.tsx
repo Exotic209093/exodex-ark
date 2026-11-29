@@ -1,51 +1,45 @@
 import { useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { useAsync, useVersion } from '../hooks';
-import { MAP_NAMES, loadMissions, loadResources, type MapId, type MarkerLayer } from '../data';
-import { LoadError, Loading, Notice } from '../components/Glyphs';
-import MapCanvas, { PinLayer, PointLayer } from '../components/MapCanvas';
+import { useAsync, useMaps } from '../hooks';
+import { loadMissions, loadResources, type MapId, type ResourceArea } from '../data';
+import { LoadError, Loading } from '../components/Glyphs';
+import MapCanvas, { PinLayer, PointLayer, areaFit, type Pin } from '../components/MapCanvas';
 import { colorFor } from '../components/palette';
+import AreaTabs from '../components/AreaTabs';
 
-const DEFAULT_LAYERS = ['metal-rich', 'crystal', 'obsidian', 'oil-rock', 'black-pearl'];
+const DEFAULT_LAYERS = ['metal-rich', 'crystal', 'obsidian', 'oil-rock', 'black-pearl', 'obelisk-blue', 'obelisk-green', 'obelisk-red'];
 
 export default function Resources() {
   const map = useParams().map as MapId;
-  const { version } = useVersion();
-  const res = useAsync(() => loadResources(map, 'ase'), [map]);
-  const missions = useAsync(() => loadMissions(map), [map]);
-  if (map !== 'gen1' && map !== 'gen2') return <Navigate to="/resources/gen1" replace />;
+  const maps = useMaps();
+  const info = maps?.find((m) => m.id === map);
+  const res = useAsync(() => loadResources(map), [map]);
+  const missions = useAsync(() => (info?.missions ? loadMissions(map) : Promise.resolve(null)), [map, info?.missions]);
+  const [areaId, setAreaId] = useState('main');
+  if (maps && !info) return <Navigate to="/resources/the-island" replace />;
+
+  const areas = res.status === 'ready' ? res.data.areas : [];
+  const area = areas.find((a) => a.id === areaId) ?? areas[0];
+  const pins: Pin[] = missions.status === 'ready' && missions.data && area?.id === 'main'
+    ? missions.data.missions.filter((m) => m.lat != null && m.lon != null).map((m) => ({ lat: m.lat!, lon: m.lon!, label: m.name, key: m.id }))
+    : [];
 
   return (
     <div className="page mapview">
       <header className="page-head">
-        <h1>{MAP_NAMES[map]} resource map</h1>
-        {version === 'asa' && (
-          <Notice tone="warn">
-            The ARK Wiki only maps resource nodes for Survival Evolved on this map. Positions below are ASE and will not line up exactly with the ASA map.
-          </Notice>
-        )}
+        <h1>{info?.name ?? ''} resource map</h1>
+        <AreaTabs areas={areas} active={area?.id} onPick={setAreaId} />
       </header>
       {res.status === 'loading' && <Loading />}
       {res.status === 'error' && <LoadError error={res.error} />}
-      {res.status === 'ready' && (
-        <ResourceView
-          key={map}
-          map={map}
-          layers={res.data.layers}
-          source={res.data.source}
-          missionPins={missions.status === 'ready'
-            ? missions.data.missions.filter((m) => m.lat != null && m.lon != null).map((m) => ({ lat: m.lat!, lon: m.lon!, label: m.name, key: m.id }))
-            : []}
-        />
-      )}
+      {area && <ResourceView key={`${map}-${area.id}`} map={map} area={area} source={res.status === 'ready' ? res.data.source : ''} missionPins={pins} />}
     </div>
   );
 }
 
-function ResourceView({ map, layers, source, missionPins }: {
-  map: MapId; layers: MarkerLayer[]; source: string; missionPins: { lat: number; lon: number; label: string; key: string }[];
-}) {
+function ResourceView({ map, area, source, missionPins }: { map: MapId; area: ResourceArea; source: string; missionPins: Pin[] }) {
   const navigate = useNavigate();
+  const { layers } = area;
   const [on, setOn] = useState<Set<string>>(() => {
     const defaults = layers.filter((l) => DEFAULT_LAYERS.includes(l.id)).map((l) => l.id);
     return new Set(defaults.length ? defaults : layers.slice(0, 3).map((l) => l.id));
@@ -107,7 +101,7 @@ function ResourceView({ map, layers, source, missionPins }: {
         </div>
         <p className="source">Source: <a href={source} target="_blank" rel="noreferrer">ARK Wiki resource map</a></p>
       </aside>
-      <MapCanvas backgroundKey={`${map}-ase`} className="mapview-map">
+      <MapCanvas backgrounds={area.backgrounds} fit={area.id === 'main' ? null : areaFit(area.backgrounds)} className="mapview-map">
         {drawn.map((d) => <PointLayer key={d.id} points={d.points} color={d.color} label={d.name} />)}
         {showMissions && <PinLayer pins={missionPins} onSelect={(id) => navigate(`/missions/${map}/${id}`)} />}
       </MapCanvas>

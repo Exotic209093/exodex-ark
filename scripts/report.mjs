@@ -1,22 +1,19 @@
 // Print a data-quality report for the generated public/data files.
-import { readFileSync } from 'node:fs';
-const read = (p) => JSON.parse(readFileSync(new URL('../public/data/' + p, import.meta.url), 'utf8'));
-for (const map of ['gen1', 'gen2']) {
-  const { missions } = read(`${map}/missions.json`);
-  console.log(`\n== ${map}: ${missions.length} missions`);
-  const byType = {};
-  for (const m of missions) byType[m.type] = (byType[m.type] ?? 0) + 1;
-  console.log('types', byType);
-  console.log('biomes', [...new Set(missions.map((m) => m.biome))]);
-  console.log('no coords', missions.filter((m) => m.lat == null).length, 'asaOnly', missions.filter((m) => m.asaOnly).map((m) => m.name));
-  for (const m of missions.filter((m) => !m.hasLoot.ase || !m.hasLoot.asa)) {
-    console.log('  loot gap', m.name, JSON.stringify(m.hasLoot));
+import { readFileSync, existsSync } from 'node:fs';
+const path = (p) => new URL('../public/data/' + p, import.meta.url);
+const read = (p) => JSON.parse(readFileSync(path(p), 'utf8'));
+const { maps } = read('index.json');
+for (const m of maps) {
+  const res = existsSync(path(`${m.id}/resources.json`)) ? read(`${m.id}/resources.json`).areas : [];
+  const sp = existsSync(path(`${m.id}/spawns.json`)) ? read(`${m.id}/spawns.json`).areas : [];
+  const r = res.map((a) => `${a.label}: ${a.layers.length} layers, ${a.layers.reduce((n, l) => n + l.total, 0)} nodes, bg [${a.backgrounds.map((b) => b.label)}]`);
+  const s = sp.map((a) => `${a.label}: ${a.creatures.length} creatures, ${a.spawners.length} spawners, bg [${a.backgrounds.map((b) => b.label)}]`);
+  console.log(`\n== ${m.name}${m.missions ? ` (${m.missions} missions)` : ''}`);
+  for (const line of r) console.log('  resources', line);
+  for (const line of s) console.log('  spawns   ', line);
+  if (m.missions) {
+    const { missions } = read(`${m.id}/missions.json`);
+    const gaps = missions.filter((x) => !x.hasLoot).map((x) => x.name);
+    if (gaps.length) console.log('  missions without loot:', gaps.join(', '));
   }
-  const sample = missions.find((m) => m.hasLoot.ase);
-  const loot = read(`${map}/loot/${sample.id}.json`);
-  console.log('sample', sample.name, JSON.stringify(sample).slice(0, 500));
-  for (const s of loot.ase) {
-    console.log(' ', s.difficulty, 'rolls', JSON.stringify(s.rolls), 'q', JSON.stringify(s.quality), 'sets', s.sets.map((x) => `${x.name}(${x.share}) entries=${x.entries.length} items=${x.entries.reduce((a, e) => a + e.items.length, 0)}`).join(' | '));
-  }
-  if (loot.asa) console.log('  asa', JSON.stringify(loot.asa).slice(0, 400));
 }

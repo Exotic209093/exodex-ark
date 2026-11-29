@@ -1,6 +1,7 @@
-// Import Genesis mission, loot, resource and creature spawn data from
-// ark.wiki.gg into public/data/. Text and data from the wiki are licensed
-// CC BY-NC-SA 4.0; the generated files carry that licence too.
+// Import ARK: Survival Evolved data from ark.wiki.gg into public/data/ and the
+// map images into public/maps/. Text and data from the wiki are licensed
+// CC BY-NC-SA 4.0; map images are © Studio Wildcard (used for this
+// non-commercial fan reference, as the wiki does).
 //
 // Usage: node scripts/import-wiki.mjs [--refresh]
 //   --refresh  ignore the local response cache in .cache/wiki
@@ -9,35 +10,44 @@ import { join } from 'node:path';
 import { getPages, getPage, getJsonPage, setCache, cargoQueryAll } from './lib/wiki.mjs';
 import { findTemplates, toPlainText, toNumber, slugify, itemListNames, stripQualifier } from './lib/wikitext.mjs';
 import { parseLootPage, groupByCategory, parseGroupRemaps } from './lib/loot.mjs';
-import { mergeGroups, normaliseMarkers, normaliseSpawns } from './lib/maps.mjs';
+import { resolveDataMap, normaliseBackgrounds, normaliseMarkers, normaliseSpawns } from './lib/maps.mjs';
+import { publishImages } from './lib/images.mjs';
 
 if (process.argv.includes('--refresh')) setCache(false);
 
 const OUT = join(process.cwd(), 'public', 'data');
+const IMAGES_OUT = join(process.cwd(), 'public', 'maps');
 const WIKI = 'https://ark.wiki.gg/wiki/';
 
+// One entry per map. `wiki` names the Resource/Creature Spawns DataMap pages;
+// `spawns` is the creature-spawn page suffix (older maps keep theirs under /ASE).
+const area = (id, label, wiki, spawns = wiki) => ({ id, label, wiki, spawns });
 const MAPS = [
+  { id: 'the-island', name: 'The Island', areas: [area('main', 'The Island', 'The Island', 'The Island/ASE')] },
+  { id: 'the-center', name: 'The Center', areas: [area('main', 'The Center', 'The Center', 'The Center/ASE')] },
+  { id: 'scorched-earth', name: 'Scorched Earth', areas: [area('main', 'Scorched Earth', 'Scorched Earth', 'Scorched Earth/ASE')] },
+  { id: 'ragnarok', name: 'Ragnarok', areas: [area('main', 'Ragnarok', 'Ragnarok', 'Ragnarok/ASE')] },
+  { id: 'aberration', name: 'Aberration', areas: [area('main', 'Aberration', 'Aberration', 'Aberration/ASE')] },
+  { id: 'extinction', name: 'Extinction', areas: [area('main', 'Extinction', 'Extinction', 'Extinction/ASE')] },
+  { id: 'valguero', name: 'Valguero', areas: [area('main', 'Valguero', 'Valguero', 'Valguero/ASE')] },
   {
-    id: 'gen1',
-    name: 'Genesis: Part 1',
-    missionListPage: 'Template:Genesis: Part 1/Missions',
-    resources: { ase: 'Data:Maps/Resources/Genesis: Part 1' },
-    spawnAreas: {
-      ase: [{ id: 'main', label: 'Genesis', markers: 'Data:Maps/Creature Spawns/Genesis: Part 1' }],
-      asa: [
-        { id: 'main', label: 'Genesis', markers: 'Data:Maps/Creature Spawns/Genesis: Part 1/ASA' },
-        { id: 'ocean', label: 'Ocean', markers: 'Data:Maps/Creature Spawns/Genesis: Part 1 Ocean/ASA' },
-      ],
-    },
+    id: 'gen1', name: 'Genesis: Part 1', missionListPage: 'Template:Genesis: Part 1/Missions',
+    areas: [area('main', 'Genesis: Part 1', 'Genesis: Part 1')],
   },
+  { id: 'crystal-isles', name: 'Crystal Isles', areas: [area('main', 'Crystal Isles', 'Crystal Isles')] },
   {
-    id: 'gen2',
-    name: 'Genesis: Part 2',
-    missionListPage: 'Missions (Genesis: Part 2)',
-    resources: { ase: 'Data:Maps/Resources/Genesis: Part 2' },
-    spawnAreas: {
-      ase: [{ id: 'main', label: 'Genesis', markers: 'Data:Maps/Creature Spawns/Genesis: Part 2' }],
-    },
+    id: 'gen2', name: 'Genesis: Part 2', missionListPage: 'Missions (Genesis: Part 2)',
+    areas: [area('main', 'Genesis: Part 2', 'Genesis: Part 2')],
+  },
+  { id: 'lost-island', name: 'Lost Island', areas: [area('main', 'Lost Island', 'Lost Island')] },
+  {
+    id: 'fjordur', name: 'Fjordur',
+    areas: [
+      area('main', 'Midgard', 'Fjordur'),
+      area('asgard', 'Asgard', 'Fjordur (Asgard)'),
+      area('jotunheim', 'Jotunheim', 'Fjordur (Jotunheim)'),
+      area('vanaheim', 'Vanaheim', 'Fjordur (Vanaheim)'),
+    ],
   },
 ];
 
@@ -81,7 +91,7 @@ async function loadItemCategories() {
 }
 
 async function importMissions(map, lootById, categoryOf) {
-  const listPage = (await getPages([map.missionListPage])).get(map.missionListPage);
+  const listPage = await getPage(map.missionListPage);
   if (!listPage) throw new Error(`Missing mission list page ${map.missionListPage}`);
   const listed = findTemplates(listPage.content, 'Mission').map((t) => t.params).filter((p) => p.name);
 
@@ -101,6 +111,12 @@ async function importMissions(map, lootById, categoryOf) {
   const seen = new Set();
   for (const p of listed) {
     const name = toPlainText(p.name);
+    const description = toPlainText(p.description || '');
+    const lootPage = lootPages.get(lootTitleFor.get(p.name));
+    const parsed = lootPage ? parseLootPage(lootPage.content) : { ase: null, asa: null };
+    // Survival Ascended-only missions (the outposts) are left out.
+    if (/-\s*ASA\s*$/.test(description) || (!parsed.ase && parsed.asa)) continue;
+
     let id = slugify(name);
     while (seen.has(id)) id += '-2';
     seen.add(id);
@@ -108,24 +124,20 @@ async function importMissions(map, lootById, categoryOf) {
     const info = page ? findTemplates(page.content, 'Infobox mission')[0]?.params ?? {} : {};
     const hostilesLine = page?.content.match(/Hostiles:\s*(\{\{ItemList[\s\S]*?\}\})/);
     const targetLine = page?.content.match(/^Target:\s*(.+)$/m);
-    const lootPage = lootPages.get(lootTitleFor.get(p.name));
-    const loot = lootPage ? parseLootPage(lootPage.content) : { ase: null, asa: null };
-    for (const section of loot.ase ?? []) {
+    const loot = parsed.ase;
+    for (const section of loot ?? []) {
       section.overview.common = groupByCategory(section.overview.common, categoryOf);
     }
-    const description = toPlainText(p.description || info.description || '');
-    const lat = toNumber(p.lat ?? info.lat);
-    const lon = toNumber(p.lon ?? info.lon);
 
-    const mission = {
+    missions.push({
       id,
       name,
       biome: toPlainText(p.biome || info.biome || '') || null,
       type: normaliseType(p.type || info.type, name),
-      description: description.replace(/\s*-\s*ASA\s*$/, '') || null,
-      asaOnly: /-\s*ASA\s*$/.test(description) || (!loot.ase && !!loot.asa),
+      description: description || toPlainText(info.description || '') || null,
       maxPlayers: toNumber(p.maxplayer ?? info.maxplayer),
-      lat, lon,
+      lat: toNumber(p.lat ?? info.lat),
+      lon: toNumber(p.lon ?? info.lon),
       spi: p.spi?.trim() || null,
       hexagons: Object.fromEntries(DIFFS.map((d, i) => [d, toNumber(p[`hexagons${i + 1}`] ?? info[`${d}hexagons`])])),
       firstBonus: Object.fromEntries(DIFFS.map((d) => [d, toNumber(info[`${d}firstbonushexagons`])])),
@@ -138,105 +150,93 @@ async function importMissions(map, lootById, categoryOf) {
       target: targetLine ? toPlainText(targetLine[1]) : null,
       hostiles: hostilesLine ? itemListNames(hostilesLine[1]) : [],
       wikiUrl: wikiUrl(page?.title ?? pageTitle(p.name)),
-      hasLoot: { ase: !!loot.ase, asa: !!loot.asa },
-      lootNote: loot.ase || loot.asa ? null : lootNote(page?.content),
-    };
-    missions.push(mission);
+      hasLoot: !!loot,
+      lootNote: loot ? null : lootNote(page?.content),
+    });
     lootById.set(`${map.id}/${id}`, loot);
-    write(`${map.id}/loot/${id}.json`, { mission: id, source: lootPage ? wikiUrl(lootPage.title) : null, ...loot });
+    write(`${map.id}/loot/${id}.json`, { mission: id, source: lootPage ? wikiUrl(lootPage.title) : null, sections: loot });
   }
   return missions;
 }
 
-async function importResources(map, standardGroups) {
-  const out = {};
-  for (const [version, title] of Object.entries(map.resources)) {
-    const data = await getJsonPage(title);
-    if (!data) { console.warn(`  no resource map ${title}`); continue; }
-    const groups = mergeGroups(standardGroups, data);
-    out[version] = {
-      source: wikiUrl(title.replace(/^Data:Maps\/Resources\/(.+)$/, 'Resource Map/$1')),
-      layers: normaliseMarkers(data.markers, groups),
-    };
-  }
-  return out;
-}
+/** Resource layers and creature spawns for every area of a map. */
+async function importMapAreas(map, images, alwaysUntameable) {
+  const resources = [];
+  const spawns = [];
+  for (const a of map.areas) {
+    const res = await resolveDataMap(`Data:Maps/Resources/${a.wiki}`, getJsonPage);
+    if (res) {
+      const backgrounds = normaliseBackgrounds(res.backgrounds);
+      backgrounds.forEach((b) => images.add(b.image));
+      resources.push({ id: a.id, label: a.label, backgrounds, layers: normaliseMarkers(res.markers, res.groups) });
+    } else console.warn(`  no resource map for ${a.wiki}`);
 
-async function importSpawns(map, standardGroups) {
-  const out = {};
-  for (const [version, areas] of Object.entries(map.spawnAreas)) {
-    const list = [];
-    for (const area of areas) {
-      const markerPage = await getJsonPage(area.markers);
-      if (!markerPage) { console.warn(`  no spawn marker page ${area.markers}`); continue; }
-      const spawnTitle = markerPage.custom?.creatureSpawnsPage?.replace(/^en:/, '');
-      const raw = spawnTitle ? await getJsonPage(spawnTitle) : null;
-      if (!raw) { console.warn(`  no spawn data for ${area.markers}`); continue; }
-      const groups = mergeGroups(standardGroups, markerPage);
-      list.push({
-        id: area.id,
-        label: area.label,
-        ...normaliseSpawns(raw),
-        markers: normaliseMarkers(markerPage.markers, groups),
+    const sp = await resolveDataMap(`Data:Maps/Creature Spawns/${a.spawns}`, getJsonPage);
+    const spawnTitle = sp?.custom?.creatureSpawnsPage?.replace(/^en:/, '');
+    const raw = spawnTitle ? await getJsonPage(spawnTitle) : null;
+    if (sp && raw) {
+      const backgrounds = normaliseBackgrounds(sp.backgrounds);
+      backgrounds.forEach((b) => images.add(b.image));
+      const data = normaliseSpawns(raw);
+      spawns.push({
+        id: a.id, label: a.label, backgrounds, ...data,
+        untameable: data.creatures.filter((c) => alwaysUntameable.has(c)),
+        markers: normaliseMarkers(sp.markers, sp.groups),
       });
-    }
-    if (list.length) out[version] = { source: wikiUrl(`Spawn Map/${map.name}`), areas: list };
+    } else console.warn(`  no creature spawns for ${a.spawns}`);
   }
-  return out;
+  return { resources, spawns };
 }
 
 /**
  * Reverse index: item -> missions that can drop it.
- * Each row is compact: [missionIdx, version (0 = ASE, 1 = ASA), gamma, beta, alpha, flags]
- * where gamma/beta/alpha are the wiki's per-clear chance in basis points (ASE only)
+ * Each row is compact: [missionIdx, gamma, beta, alpha, flags]
+ * where gamma/beta/alpha are the wiki's per-clear chance in basis points
  * and flags: 1 = can be a blueprint, 2 = special drop for that mission.
  */
 function buildItemIndex(allMissions, lootById) {
   const missions = [];
   const items = new Map();
+  const rowFor = (name, mIdx) => {
+    const clean = stripQualifier(name);
+    if (!items.has(clean)) items.set(clean, new Map());
+    const rows = items.get(clean);
+    if (!rows.has(mIdx)) rows.set(mIdx, { m: mIdx });
+    return rows.get(mIdx);
+  };
   for (const { map, mission } of allMissions) {
     const mIdx = missions.push({ map, id: mission.id, name: mission.name }) - 1;
-    const loot = lootById.get(`${map}/${mission.id}`);
-    if (loot.ase) {
-      for (const section of loot.ase) {
-        const d = section.difficulty.toLowerCase();
-        const { special, bumped, common } = section.overview;
-        for (const it of [...special, ...bumped]) Object.assign(rowFor(items, it.name, mIdx, 'ase'), { [d]: it.chance, featured: true });
-        for (const g of common) for (const it of g.items) rowFor(items, it.name, mIdx, 'ase')[d] = it.chance;
-        for (const set of section.sets) for (const entry of set.entries) {
-          if (entry.blueprint === 'item') continue;
-          for (const it of entry.items) rowFor(items, it.name, mIdx, 'ase').bp = true;
-        }
+    for (const section of lootById.get(`${map}/${mission.id}`) ?? []) {
+      const d = section.difficulty.toLowerCase();
+      const { special, bumped, common } = section.overview;
+      for (const it of [...special, ...bumped]) Object.assign(rowFor(it.name, mIdx), { [d]: it.chance, featured: true });
+      for (const g of common) for (const it of g.items) rowFor(it.name, mIdx)[d] = it.chance;
+      for (const set of section.sets) for (const entry of set.entries) {
+        if (entry.blueprint === 'item') continue;
+        for (const it of entry.items) rowFor(it.name, mIdx).bp = true;
       }
     }
-    if (loot.asa) {
-      for (const b of loot.asa.signature) for (const name of b.items) rowFor(items, name, mIdx, 'asa').featured = true;
-      for (const name of loot.asa.alwaysBlueprint) Object.assign(rowFor(items, name, mIdx, 'asa'), { featured: true, bp: true });
-      for (const b of loot.asa.common) for (const name of b.items) rowFor(items, name, mIdx, 'asa');
-    }
   }
-  const out = {};
   const bp = (x) => (x == null ? 0 : Math.max(1, Math.round(x * 10000)));
+  const out = {};
   for (const [name, rows] of [...items].sort((a, b) => a[0].localeCompare(b[0]))) {
-    out[name] = [...rows.values()].map((r) => [
-      r.m, r.v === 'asa' ? 1 : 0, bp(r.gamma), bp(r.beta), bp(r.alpha), (r.bp ? 1 : 0) | (r.featured ? 2 : 0),
-    ]);
+    out[name] = [...rows.values()].map((r) => [r.m, bp(r.gamma), bp(r.beta), bp(r.alpha), (r.bp ? 1 : 0) | (r.featured ? 2 : 0)]);
   }
   return { missions, items: out };
 }
 
-function rowFor(items, name, mIdx, version) {
-  const clean = stripQualifier(name);
-  if (!items.has(clean)) items.set(clean, new Map());
-  const rows = items.get(clean);
-  const key = `${mIdx}:${version}`;
-  if (!rows.has(key)) rows.set(key, { m: mIdx, v: version });
-  return rows.get(key);
+/** Swap wiki image names for the published WebP paths. */
+function attachImages(areas, published) {
+  for (const a of areas) {
+    a.backgrounds = a.backgrounds
+      .filter((b) => published.has(b.image))
+      .map(({ image, ...b }) => ({ ...b, src: `maps/${published.get(image)}` }));
+  }
 }
 
 async function main() {
   rmSync(OUT, { recursive: true, force: true });
-  const standardGroups = await getJsonPage('Data:Maps/Standard group definitions');
+  rmSync(IMAGES_OUT, { recursive: true, force: true });
   const index = {
     generatedAt: new Date().toISOString(),
     source: { name: 'ARK Wiki (ark.wiki.gg)', url: 'https://ark.wiki.gg/' },
@@ -246,31 +246,39 @@ async function main() {
   const allMissions = [];
   const lootById = new Map();
   const categoryOf = await loadItemCategories();
+  const images = new Set();
+  const mapData = [];
+  // Creatures the wiki marks untameable everywhere (Data:Spawn Map/Shared).
+  const shared = await getJsonPage('Data:Spawn Map/Shared');
+  const alwaysUntameable = new Set(Object.entries(shared?.GeneralUntamability ?? {}).filter(([, v]) => v).map(([k]) => k));
+  console.log(`always-untameable creatures: ${alwaysUntameable.size}`);
 
   for (const map of MAPS) {
-    console.log(`${map.name}: missions`);
-    const missions = await importMissions(map, lootById, categoryOf);
-    for (const m of missions) allMissions.push({ map: map.id, mission: m });
-    write(`${map.id}/missions.json`, { map: map.id, source: wikiUrl(`Missions (${map.name})`), missions });
-
-    console.log(`${map.name}: resources`);
-    const resources = await importResources(map, standardGroups);
-    for (const [v, data] of Object.entries(resources)) write(`${map.id}/resources-${v}.json`, data);
-
-    console.log(`${map.name}: creature spawns`);
-    const spawns = await importSpawns(map, standardGroups);
-    for (const [v, data] of Object.entries(spawns)) write(`${map.id}/spawns-${v}.json`, data);
-
-    const withLoot = (v) => missions.filter((m) => m.hasLoot[v]).length;
+    let missions = [];
+    if (map.missionListPage) {
+      missions = await importMissions(map, lootById, categoryOf);
+      for (const m of missions) allMissions.push({ map: map.id, mission: m });
+      write(`${map.id}/missions.json`, { map: map.id, source: wikiUrl(`Missions (${map.name})`), missions });
+    }
+    const { resources, spawns } = await importMapAreas(map, images, alwaysUntameable);
+    mapData.push({ map, resources, spawns });
     index.maps.push({
       id: map.id,
       name: map.name,
       missions: missions.length,
-      missionLoot: { ase: withLoot('ase'), asa: withLoot('asa') },
-      resources: Object.keys(resources),
-      spawns: Object.keys(spawns),
+      resources: resources.map((a) => ({ id: a.id, label: a.label })),
+      spawns: spawns.map((a) => ({ id: a.id, label: a.label })),
     });
-    console.log(`  ${missions.length} missions (loot ASE ${withLoot('ase')}, ASA ${withLoot('asa')}); resources [${Object.keys(resources)}]; spawns [${Object.keys(spawns)}]`);
+    console.log(`${map.name}: ${missions.length} missions; resource areas ${resources.length}; spawn areas ${spawns.length}`);
+  }
+
+  console.log(`map images: ${images.size}`);
+  const published = await publishImages([...images], IMAGES_OUT);
+  for (const { map, resources, spawns } of mapData) {
+    attachImages(resources, published);
+    attachImages(spawns, published);
+    if (resources.length) write(`${map.id}/resources.json`, { source: wikiUrl(`Resource Map/${map.name}`), areas: resources });
+    if (spawns.length) write(`${map.id}/spawns.json`, { source: wikiUrl(`Spawn Map/${map.name}`), areas: spawns });
   }
 
   const itemIndex = buildItemIndex(allMissions, lootById);
