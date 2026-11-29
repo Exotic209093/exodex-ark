@@ -45,6 +45,7 @@ export default function Shell() {
         <div id="rail-body" className={`rail-body${open ? ' is-open' : ''}`}>
           <nav aria-label="Sections">
             <NavLink to="/" end className="rail-link">Item finder</NavLink>
+            <NavLink to="/calculator" className="rail-link">Dino calculator</NavLink>
             {SECTIONS.map((s) => (
               <NavLink key={s.path} to={linkFor(s.path)} className={() => `rail-link${section === s.path ? ' active' : ''}`}>
                 {s.label}

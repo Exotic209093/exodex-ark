@@ -117,6 +117,21 @@ export const loadResources = (map: MapId) => loadJson<ResourceMap>(`${map}/resou
 export const loadSpawns = (map: MapId) => loadJson<SpawnMap>(`${map}/spawns.json`);
 export const loadItems = () => loadJson<ItemIndex>('items.json');
 
+/** Creature stat data for the calculator (from ARK Smart Breeding). */
+export interface CreatureData {
+  id: string;
+  name: string;
+  /** [B, Iw, Id, Ta, Tm] per stat index 0–11. */
+  stats: ([number, number, number, number, number] | null)[];
+  tbhm: number;
+  imprint?: number[];
+  flyer: boolean;
+  /** Stat indices the game shows, in display order. */
+  shown: number[];
+}
+export interface CreatureFile { version: string; source: { name: string; url: string }; license: string; creatures: CreatureData[] }
+export const loadCreatures = () => loadJson<CreatureFile>('creatures.json');
+
 /** Same style as the ARK Wiki loot tables: always two decimals. */
 export function formatChance(chance: number): string {
   return `${(chance * 100).toFixed(2)}%`;
