@@ -1,121 +1,187 @@
+// Mission loot, laid out like the ARK Wiki: difficulty tabs, then an Overview
+// (special drops + common drops by category) and a Details tab (raw pools).
 import { useId, useState } from 'react';
-import { formatPercent, type AsaLoot, type LootEntry, type LootSection, type LootSet, type Range } from '../data';
+import { useStoredState } from '../hooks';
+import {
+  formatChance, formatPercent,
+  type AsaLoot, type Chance, type LootEntry, type LootSection, type Range,
+} from '../data';
 
-const COLLAPSE_AT = 20;
+const DIFFS = ['gamma', 'beta', 'alpha'] as const;
+const VIEWS = ['overview', 'details'] as const;
+type View = (typeof VIEWS)[number];
 
 const rangeText = (r: Range | null, unit = '') => (r == null ? null : r.min === r.max ? `${r.min}${unit}` : `${r.min}–${r.max}${unit}`);
 
-function entryLabel(e: LootEntry): string {
-  const kind = e.blueprint === 'item' ? 'Items, never blueprints' : e.blueprint === 'blueprint' ? 'Blueprints only' : 'Item or blueprint';
-  const qty = e.quantity && (e.quantity.max > 1) ? `, stacks of ${rangeText(e.quantity)}` : '';
-  return kind + qty;
-}
-
 export function AseLootView({ sections }: { sections: LootSection[] }) {
-  const [tab, setTab] = useState(() => sections.findIndex((s) => s.difficulty.toLowerCase() === 'alpha'));
-  const [filter, setFilter] = useState('');
-  const baseId = useId();
-  const active = sections[tab < 0 ? 0 : tab];
-  const f = filter.trim().toLowerCase();
+  const [diff, setDiff] = useStoredState<(typeof DIFFS)[number]>('exodex.difficulty', 'alpha', DIFFS);
+  const [view, setView] = useStoredState<View>('exodex.lootView', 'overview', VIEWS);
+  const id = useId();
+  const active = sections.find((s) => s.difficulty.toLowerCase() === diff) ?? sections[sections.length - 1];
 
   return (
-    <div className="loot-ase">
+    <div className="lootbox">
       <div className="tabs" role="tablist" aria-label="Difficulty">
-        {sections.map((s, i) => {
-          const d = s.difficulty.toLowerCase();
-          const selected = s === active;
+        {sections.map((s) => {
+          const d = s.difficulty.toLowerCase() as (typeof DIFFS)[number];
           return (
-            <button key={s.difficulty} role="tab" id={`${baseId}-t${i}`} aria-controls={`${baseId}-p`} aria-selected={selected}
-              className={`tab diff-${d}`} onClick={() => setTab(i)}>
+            <button key={d} role="tab" aria-selected={s === active} aria-controls={`${id}-panel`}
+              className={`tab diff-${d}`} onClick={() => setDiff(d)}>
               {s.difficulty}
             </button>
           );
         })}
       </div>
-      <div role="tabpanel" id={`${baseId}-p`} aria-labelledby={`${baseId}-t${sections.indexOf(active)}`} className="tabpanel">
-        <dl className="loot-summary">
-          <div><dt>Loot rolls per clear</dt><dd>{rangeText(active.rolls)}</dd></div>
-          {active.quality && <div><dt>Quality multiplier</dt><dd>{rangeText(active.quality, '×')}</dd></div>}
-        </dl>
-        <label className="sr-only" htmlFor={`${baseId}-f`}>Filter items</label>
-        <input id={`${baseId}-f`} className="input loot-filter" placeholder="Filter items in this table" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <p className="muted small">Odds are per roll: the chance the pool is picked, times the entry, times the item. They come from the wiki’s loot weights.</p>
-        {active.sets.map((set, i) => <SetBlock key={i} index={i} set={set} filter={f} />)}
+      <div className="subtabs" role="tablist" aria-label="Loot view">
+        {VIEWS.map((v) => (
+          <button key={v} role="tab" aria-selected={view === v} aria-controls={`${id}-panel`}
+            className="subtab" onClick={() => setView(v)}>
+            {v === 'overview' ? 'Overview' : 'Details'}
+          </button>
+        ))}
+      </div>
+      <div className="lootbox-body" role="tabpanel" id={`${id}-panel`}>
+        {view === 'overview' ? <Overview section={active} /> : <Details section={active} />}
       </div>
     </div>
   );
 }
 
-function SetBlock({ set, index, filter }: { set: LootSet; index: number; filter: string }) {
-  const itemCount = set.entries.reduce((a, e) => a + e.items.length, 0);
-  const picks = rangeText(set.entryRolls);
+function Overview({ section }: { section: LootSection }) {
+  const { special, bumped, common, itemsPerClear } = section.overview;
   return (
-    <section className="loot-set">
-      <h4>
-        Pool {index + 1}
-        <span className="loot-set-meta">
-          Picked on {formatPercent(set.share)} of rolls. Draws {picks} entr{set.entryRolls.max > 1 ? 'ies' : 'y'}{set.unique ? ' with no repeats' : ''}. {itemCount} items.
-        </span>
-      </h4>
-      {set.entries.map((e, i) => <EntryBlock key={i} entry={e} setShare={set.share} filter={filter} />)}
-    </section>
+    <>
+      <p className="loot-intro">
+        On average {itemsPerClear} item{itemsPerClear === 1 ? '' : 's'} per clear
+        {section.quality && <>, quality {rangeText(section.quality, '×')}</>}.
+      </p>
+      {(special.length > 0 || bumped.length > 0) && (
+        <>
+          <h4 className="loot-heading">Special drops:</h4>
+          {special.length > 0 && (
+            <>
+              <p>The following items do not usually drop in missions of this type:</p>
+              <ChanceList items={special} />
+            </>
+          )}
+          {bumped.length > 0 && (
+            <>
+              <p>The following items drop more often than in other missions of this type, with the following percentage chances:</p>
+              <ChanceList items={bumped} />
+            </>
+          )}
+        </>
+      )}
+      {common.length > 0 && (
+        <>
+          <h4 className="loot-heading">Commonly found elsewhere:</h4>
+          <p>The following items drop also in most other missions on the map with the following percentage chances:</p>
+          {common.map((g) => g.label ? (
+            <details key={g.label} className="loot-group">
+              <summary><strong>{g.label}</strong> <em>(chance overall {formatChance(g.chance)})</em></summary>
+              <ChanceList items={g.items} />
+            </details>
+          ) : <ChanceList key="all" items={g.items} />)}
+        </>
+      )}
+    </>
   );
 }
 
-function EntryBlock({ entry, setShare, filter }: { entry: LootEntry; setShare: number; filter: string }) {
-  const [open, setOpen] = useState(false);
-  const items = filter ? entry.items.filter((it) => it.name.toLowerCase().includes(filter)) : entry.items;
-  if (filter && items.length === 0) return null;
-  const long = !filter && items.length > COLLAPSE_AT;
-  const shown = long && !open ? items.slice(0, 8) : items;
+function ChanceList({ items }: { items: Chance[] }) {
   return (
-    <div className="loot-entry">
-      <p className="loot-entry-head">
-        <span>{entryLabel(entry)}</span>
-        <span className="muted">{formatPercent(entry.share)} of this pool{entry.quality != null ? `, quality ${entry.quality}×` : ''}</span>
+    <ul className="chance-list">
+      {items.map((it) => (
+        <li key={it.name}><span className="chance">{formatChance(it.chance)}</span> {it.name}</li>
+      ))}
+    </ul>
+  );
+}
+
+function entryLabel(e: LootEntry): string {
+  const kind = e.blueprint === 'item' ? 'items, never blueprints' : e.blueprint === 'blueprint' ? 'blueprints only' : 'item or blueprint';
+  const qty = e.quantity && e.quantity.max > 1 ? `, ${rangeText(e.quantity)} per stack` : '';
+  return kind + qty;
+}
+
+function Details({ section }: { section: LootSection }) {
+  return (
+    <>
+      <p className="loot-intro">
+        {rangeText(section.rolls)} roll{section.rolls.max === 1 ? '' : 's'} per clear
+        {section.quality && <>, quality {rangeText(section.quality, '×')}</>}.
+        {' '}{section.sets.length} item set{section.sets.length === 1 ? '' : 's'}:
       </p>
-      <ul className="loot-items">
-        {shown.map((it) => (
-          <li key={it.name}>
-            <span>{it.name}</span>
-            <span className="num">{formatPercent(setShare * entry.share * it.share)}</span>
-          </li>
-        ))}
-      </ul>
-      {long && (
-        <button className="btn-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Show fewer' : `Show all ${items.length} items`}
-        </button>
+      {section.sets.map((set, i) => (
+        <div key={i} className="detail-set">
+          <h4 className="loot-heading">
+            {formatPercent(set.share)} chance: {set.name}
+          </h4>
+          <p className="muted small">
+            Picks {rangeText(set.entryRolls)} entr{set.entryRolls.max > 1 ? 'ies' : 'y'}
+            {set.unique ? ', each only once' : ''}.
+          </p>
+          {set.entries.map((e, j) => <DetailEntry key={j} entry={e} />)}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function DetailEntry({ entry }: { entry: LootEntry }) {
+  const [open, setOpen] = useState(entry.items.length <= 20);
+  return (
+    <details className="loot-group" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>
+        <strong>{formatPercent(entry.share)}</strong> {entryLabel(entry)}
+        {entry.quality != null && <>, quality {entry.quality}×</>}
+        <span className="muted"> ({entry.items.length} item{entry.items.length === 1 ? '' : 's'} in this sub-pool)</span>
+      </summary>
+      {open && (
+        <ul className="chance-list">
+          {entry.items.map((it) => <li key={it.name}><span className="chance">{formatPercent(it.share)}</span> {it.name}</li>)}
+        </ul>
       )}
-    </div>
+    </details>
   );
 }
 
 export function AsaLootView({ loot }: { loot: AsaLoot }) {
   return (
-    <div className="loot-asa">
-      <p className="muted small">The wiki lists Survival Ascended rewards without a per-difficulty split or odds. Higher difficulties give better quality.</p>
-      <section className="loot-set">
-        <h4>Drops more often here</h4>
-        {loot.signature.map((b) => <Bucket key={b.label} label={b.label === 'Featured' ? null : b.label} items={b.items} open />)}
-        {loot.alwaysBlueprint.length > 0 && <Bucket label="Always a blueprint" items={loot.alwaysBlueprint} open />}
-      </section>
-      {loot.common.length > 0 && (
-        <section className="loot-set">
-          <h4>Shared mission pool<span className="loot-set-meta">Items most missions can drop.</span></h4>
-          {loot.common.map((b) => <Bucket key={b.label} label={b.label} items={b.items} />)}
-        </section>
-      )}
+    <div className="lootbox">
+      <div className="lootbox-body">
+        <p className="loot-intro">The wiki lists Survival Ascended rewards without odds or a split by difficulty. Higher difficulties give better quality.</p>
+        {(loot.signature.length > 0 || loot.alwaysBlueprint.length > 0) && (
+          <>
+            <h4 className="loot-heading">Special drops:</h4>
+            <p>The following items drop more often than in other missions of this type:</p>
+            {loot.signature.map((b) => b.label === 'Featured'
+              ? <NameList key={b.label} items={b.items} />
+              : <NameGroup key={b.label} label={b.label} items={b.items} />)}
+            {loot.alwaysBlueprint.length > 0 && <NameGroup label="Always a blueprint" items={loot.alwaysBlueprint} open />}
+          </>
+        )}
+        {loot.common.length > 0 && (
+          <>
+            <h4 className="loot-heading">Commonly found elsewhere:</h4>
+            <p>The following items drop also in most other missions on the map:</p>
+            {loot.common.map((b) => <NameGroup key={b.label} label={b.label} items={b.items} />)}
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-function Bucket({ label, items, open = false }: { label: string | null; items: string[]; open?: boolean }) {
-  if (!label) return <ul className="loot-items loot-items-plain">{items.map((n) => <li key={n}><span>{n}</span></li>)}</ul>;
+function NameList({ items }: { items: string[] }) {
+  return <ul className="chance-list">{items.map((n) => <li key={n}>{n}</li>)}</ul>;
+}
+
+function NameGroup({ label, items, open }: { label: string; items: string[]; open?: boolean }) {
   return (
-    <details className="bucket" open={open}>
-      <summary>{label}<span className="count">{items.length}</span></summary>
-      <ul className="loot-items loot-items-plain">{items.map((n) => <li key={n}><span>{n}</span></li>)}</ul>
+    <details className="loot-group" open={open}>
+      <summary><strong>{label}</strong> <em>({items.length} items)</em></summary>
+      <NameList items={items} />
     </details>
   );
 }

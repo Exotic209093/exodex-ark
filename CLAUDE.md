@@ -30,6 +30,8 @@ Cheapest first: `npm test`, then `npm run typecheck`, then `npm run build`.
 - Resources: `Data:Maps/Resources/<map>` (ASE only; no ASA pages exist yet). Gen2 tags `rot0..7` are Space asteroid cycles (labels from `MediaWiki:DataMaps.js`).
 - Spawns: `Data:Maps/Creature Spawns/<map>[/ASA]` gives markers plus `custom.creatureSpawnsPage` pointing at the spawn data. Gen1 ASA has a separate Ocean area. Gen2 has no ASA data yet.
 - Mission coordinates are ASE; ASA map coordinates differ.
+- Loot "Overview" numbers reproduce `Module:LootTable`: chance = item share × entry share × set share × average rolls. With `splitUnique = yes`, items in `unique` sets are special drops; items also in the shared pool are "bumped". Common drops are grouped by the wiki's Cargo `Items.Category` plus the `GroupRemaps` in `Module:LootTable/i18n`. Check: Shadowmane Prowl Alpha special drops are 4.23% each.
+- `scripts/dev/` holds inspection helpers (`fetch-raw.mjs` saves page source to `.cache/raw/`, `show-overview.mjs <map> <mission-id> <difficulty>`).
 
 ## Rules
 

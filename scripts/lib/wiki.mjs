@@ -69,6 +69,17 @@ export async function getPage(title) {
   return (await getPages([title])).get(title);
 }
 
+/** Run a Cargo query through the API, following offsets until all rows are read. */
+export async function cargoQueryAll({ tables, fields, where }) {
+  const rows = [];
+  for (let offset = 0; ; offset += 500) {
+    const json = await apiGet({ action: 'cargoquery', tables, fields, where, limit: '500', offset: String(offset) });
+    const batch = (json.cargoquery ?? []).map((r) => r.title);
+    rows.push(...batch);
+    if (batch.length < 500) return rows;
+  }
+}
+
 /** Fetch a JSON content page (Data: namespace). Returns parsed JSON or null. */
 export async function getJsonPage(title) {
   const page = await getPage(title);

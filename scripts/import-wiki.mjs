@@ -6,9 +6,9 @@
 //   --refresh  ignore the local response cache in .cache/wiki
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { getPages, getJsonPage, setCache } from './lib/wiki.mjs';
+import { getPages, getPage, getJsonPage, setCache, cargoQueryAll } from './lib/wiki.mjs';
 import { findTemplates, toPlainText, toNumber, slugify, itemListNames, stripQualifier } from './lib/wikitext.mjs';
-import { parseLootPage } from './lib/loot.mjs';
+import { parseLootPage, groupByCategory, parseGroupRemaps } from './lib/loot.mjs';
 import { mergeGroups, normaliseMarkers, normaliseSpawns } from './lib/maps.mjs';
 
 if (process.argv.includes('--refresh')) setCache(false);
@@ -66,7 +66,21 @@ function lootNote(content) {
   return toPlainText(m[1]) || null;
 }
 
-async function importMissions(map, lootById) {
+/**
+ * Item -> display category, from the wiki's Cargo "Items" table with the
+ * merges in Module:LootTable/i18n (the same data the wiki's loot tables use).
+ */
+async function loadItemCategories() {
+  const i18n = await getPage('Module:LootTable/i18n');
+  const remaps = i18n ? parseGroupRemaps(i18n.content) : {};
+  const rows = await cargoQueryAll({ tables: 'Items', fields: '_pageName=page,Category=category', where: 'Category IS NOT NULL' });
+  const byName = new Map();
+  for (const r of rows) byName.set(r.page.toUpperCase(), remaps[r.category] ?? r.category);
+  console.log(`item categories: ${byName.size} items, ${Object.keys(remaps).length} remaps`);
+  return (name) => byName.get(name.toUpperCase()) ?? null;
+}
+
+async function importMissions(map, lootById, categoryOf) {
   const listPage = (await getPages([map.missionListPage])).get(map.missionListPage);
   if (!listPage) throw new Error(`Missing mission list page ${map.missionListPage}`);
   const listed = findTemplates(listPage.content, 'Mission').map((t) => t.params).filter((p) => p.name);
@@ -96,6 +110,9 @@ async function importMissions(map, lootById) {
     const targetLine = page?.content.match(/^Target:\s*(.+)$/m);
     const lootPage = lootPages.get(lootTitleFor.get(p.name));
     const loot = lootPage ? parseLootPage(lootPage.content) : { ase: null, asa: null };
+    for (const section of loot.ase ?? []) {
+      section.overview.common = groupByCategory(section.overview.common, categoryOf);
+    }
     const description = toPlainText(p.description || info.description || '');
     const lat = toNumber(p.lat ?? info.lat);
     const lon = toNumber(p.lon ?? info.lon);
@@ -171,8 +188,8 @@ async function importSpawns(map, standardGroups) {
 /**
  * Reverse index: item -> missions that can drop it.
  * Each row is compact: [missionIdx, version (0 = ASE, 1 = ASA), gamma, beta, alpha, flags]
- * where gamma/beta/alpha are the best per-roll share in basis points (ASE only)
- * and flags: 1 = can be a blueprint, 2 = featured ASA drop.
+ * where gamma/beta/alpha are the wiki's per-clear chance in basis points (ASE only)
+ * and flags: 1 = can be a blueprint, 2 = special drop for that mission.
  */
 function buildItemIndex(allMissions, lootById) {
   const missions = [];
@@ -183,11 +200,12 @@ function buildItemIndex(allMissions, lootById) {
     if (loot.ase) {
       for (const section of loot.ase) {
         const d = section.difficulty.toLowerCase();
-        for (const set of section.sets) for (const entry of set.entries) for (const it of entry.items) {
-          const share = set.share * entry.share * it.share;
-          const row = rowFor(items, it.name, mIdx, 'ase');
-          row[d] = Math.max(row[d] ?? 0, share);
-          if (entry.blueprint !== 'item') row.bp = true;
+        const { special, bumped, common } = section.overview;
+        for (const it of [...special, ...bumped]) Object.assign(rowFor(items, it.name, mIdx, 'ase'), { [d]: it.chance, featured: true });
+        for (const g of common) for (const it of g.items) rowFor(items, it.name, mIdx, 'ase')[d] = it.chance;
+        for (const set of section.sets) for (const entry of set.entries) {
+          if (entry.blueprint === 'item') continue;
+          for (const it of entry.items) rowFor(items, it.name, mIdx, 'ase').bp = true;
         }
       }
     }
@@ -227,10 +245,11 @@ async function main() {
   };
   const allMissions = [];
   const lootById = new Map();
+  const categoryOf = await loadItemCategories();
 
   for (const map of MAPS) {
     console.log(`${map.name}: missions`);
-    const missions = await importMissions(map, lootById);
+    const missions = await importMissions(map, lootById, categoryOf);
     for (const m of missions) allMissions.push({ map: map.id, mission: m });
     write(`${map.id}/missions.json`, { map: map.id, source: wikiUrl(`Missions (${map.name})`), missions });
 

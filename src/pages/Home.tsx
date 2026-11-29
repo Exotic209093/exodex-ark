@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAsync, useVersion } from '../hooks';
 import {
-  DIFFICULTIES, DIFFICULTY_LABEL, MAP_SHORT, formatPercent, loadIndex, loadItems,
+  DIFFICULTIES, DIFFICULTY_LABEL, MAP_SHORT, formatChance, loadIndex, loadItems,
   type ItemIndex, type ItemRow,
 } from '../data';
 import { LoadError, Loading, Notice } from '../components/Glyphs';
@@ -117,8 +117,8 @@ function ItemResults({ name, index }: { name: string; index: ItemIndex }) {
           <p className="results-lede">
             {mine.length} mission{mine.length > 1 ? 's' : ''} on {version.toUpperCase()}.
             {v === 0
-              ? ' Percentages are the chance per loot roll at each difficulty, from the wiki’s loot weights.'
-              : ' The wiki lists ASA rewards without odds. Featured means the mission drops it more often than usual.'}
+              ? ' Percentages are the chance per clear at each difficulty, worked out the same way as the ARK Wiki’s loot tables.'
+              : ' The wiki lists ASA rewards without odds. A special drop means the mission drops it more often than usual.'}
           </p>
           <table className="results-table">
             <thead>
@@ -146,8 +146,8 @@ function ResultRow({ row, index }: { row: ItemRow; index: ItemIndex }) {
       <th scope="row"><Link to={`/missions/${m.map}/${m.id}`}>{m.name}</Link>{bp ? <span className="tag">Blueprint possible</span> : null}</th>
       <td>{MAP_SHORT[m.map]}</td>
       {row[1] === 0
-        ? [row[2], row[3], row[4]].map((x, i) => <td key={i} className="num">{x ? formatPercent(x / 10000) : <span className="muted">none</span>}</td>)
-        : <td>{row[5] & 2 ? <strong className="featured">Featured</strong> : 'Common pool'}</td>}
+        ? [row[2], row[3], row[4]].map((x, i) => <td key={i} className="num">{x ? formatChance(x / 10000) : <span className="muted">none</span>}</td>)
+        : <td>{row[5] & 2 ? <strong className="featured">Special drop</strong> : 'Common pool'}</td>}
     </tr>
   );
 }
