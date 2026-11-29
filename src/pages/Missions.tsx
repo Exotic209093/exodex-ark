@@ -133,88 +133,92 @@ function MissionDetail({ map, mission: m, version }: { map: MapId; mission: Miss
     try { await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
   };
 
+  const players = m.maxPlayers == null ? null : m.maxPlayers === 1 ? 'Solo' : m.maxPlayers >= 99 ? 'Server cap' : `1–${m.maxPlayers}`;
+
   return (
     <article className="detail">
       <Link to={`/missions/${map}`} className="back-link">All missions</Link>
-      <header className="detail-head">
-        <span className="detail-glyph"><TypeGlyph type={m.type} size={28} /></span>
-        <div>
-          <h2 className="detail-title">{m.name}</h2>
-          <ul className="chips">
-            <li>{typeLabel(m.type)}</li>
-            {m.biome && <li>{m.biome}</li>}
-            {m.maxPlayers != null && <li>{m.maxPlayers === 1 ? 'Solo' : m.maxPlayers >= 99 ? 'Any group size' : `Up to ${m.maxPlayers} players`}</li>}
-            {m.asaOnly && <li className="chip-asa">ASA only</li>}
-          </ul>
-        </div>
-      </header>
-      {m.description && <p className="detail-desc">{m.description}</p>}
+      <h2 className="detail-title">{m.name}</h2>
 
-      <div className="tiers" role="table" aria-label="Rewards by difficulty">
-        <div role="row" className="tiers-row tiers-headrow">
-          <span role="columnheader" />
-          {DIFFICULTIES.map((d) => <span role="columnheader" key={d} className={`tier-name diff-${d}`}>{DIFFICULTY_LABEL[d]}</span>)}
-        </div>
-        <div role="row" className="tiers-row">
-          <span role="rowheader">Hexagons</span>
-          {DIFFICULTIES.map((d) => <span role="cell" key={d} className="tier-hex">{formatNumber(m.hexagons[d]) ?? '–'}</span>)}
-        </div>
-        {DIFFICULTIES.some((d) => m.firstBonus[d] != null) && (
-          <div role="row" className="tiers-row">
-            <span role="rowheader">First clear bonus</span>
-            {DIFFICULTIES.map((d) => <span role="cell" key={d}>{m.firstBonus[d] != null ? `+${formatNumber(m.firstBonus[d])}` : '–'}</span>)}
+      <div className="detail-layout">
+        <aside className="infobox" aria-label="Mission facts">
+          <div className="infobox-head">
+            <TypeGlyph type={m.type} size={22} />
+            <span>{typeLabel(m.type)} mission{m.asaOnly ? ', ASA only' : ''}</span>
           </div>
-        )}
-        {DIFFICULTIES.some((d) => m.timeLimit[d] != null) && (
-          <div role="row" className="tiers-row">
-            <span role="rowheader">Time limit</span>
-            {DIFFICULTIES.map((d) => <span role="cell" key={d}>{formatDuration(m.timeLimit[d]) ?? '–'}</span>)}
-          </div>
-        )}
-      </div>
-
-      <dl className="facts">
-        {m.target && <><dt>Target</dt><dd>{m.target}</dd></>}
-        {m.hostiles.length > 0 && <><dt>Hostile creatures</dt><dd>{m.hostiles.join(', ')}</dd></>}
-        {m.worldBuff && <><dt>World buff on clear</dt><dd>{m.worldBuff}</dd></>}
-        {m.lat != null && m.lon != null && (
-          <>
-            <dt>Terminal location</dt>
-            <dd>Lat {m.lat}, Lon {m.lon}{version === 'asa' && <span className="muted"> (Survival Evolved coordinates, ASA may differ)</span>}</dd>
-          </>
-        )}
-        {command && (
-          <>
-            <dt>Admin teleport</dt>
-            <dd className="cmd">
+          <table className="infobox-table">
+            <thead>
+              <tr>
+                <th scope="col"><span className="sr-only">Reward</span></th>
+                {DIFFICULTIES.map((d) => <th scope="col" key={d} className={`diff-${d}`}>{DIFFICULTY_LABEL[d]}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Hexagons</th>
+                {DIFFICULTIES.map((d) => <td key={d} className="hex">{formatNumber(m.hexagons[d]) ?? '–'}</td>)}
+              </tr>
+              {DIFFICULTIES.some((d) => m.firstBonus[d] != null) && (
+                <tr>
+                  <th scope="row">First clear</th>
+                  {DIFFICULTIES.map((d) => <td key={d}>{m.firstBonus[d] != null ? `+${formatNumber(m.firstBonus[d])}` : '–'}</td>)}
+                </tr>
+              )}
+              {DIFFICULTIES.some((d) => m.timeLimit[d] != null) && (
+                <tr>
+                  <th scope="row">Time limit</th>
+                  {DIFFICULTIES.map((d) => <td key={d}>{formatDuration(m.timeLimit[d]) ?? '–'}</td>)}
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <dl className="infobox-facts">
+            {m.biome && <><dt>Biome</dt><dd>{m.biome}</dd></>}
+            {players && <><dt>Players</dt><dd>{players}</dd></>}
+            {m.worldBuff && <><dt>World buff</dt><dd>{m.worldBuff}</dd></>}
+            {m.lat != null && m.lon != null && (
+              <><dt>Location</dt><dd>{m.lat} / {m.lon}{version === 'asa' && <span className="muted small"> (ASE coordinates)</span>}</dd></>
+            )}
+          </dl>
+          {focus && (
+            <MapCanvas backgroundKey={`${map}-ase`} focus={focus} compact className="infobox-map">
+              <PinLayer pins={pins} />
+            </MapCanvas>
+          )}
+          {command && (
+            <div className="cmd">
               <code>{command}</code>
               <button className="btn-quiet" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-            </dd>
-          </>
-        )}
-      </dl>
+            </div>
+          )}
+        </aside>
 
-      {focus && (
-        <MapCanvas backgroundKey={`${map}-ase`} focus={focus} compact className="detail-map">
-          <PinLayer pins={pins} />
-        </MapCanvas>
-      )}
+        <div className="detail-main">
+          {m.description && <p className="detail-desc">{m.description}</p>}
+          {(m.target || m.hostiles.length > 0) && (
+            <dl className="facts">
+              {m.target && <><dt>Target</dt><dd>{m.target}</dd></>}
+              {m.hostiles.length > 0 && <><dt>Hostiles</dt><dd>{m.hostiles.join(', ')}</dd></>}
+            </dl>
+          )}
 
-      <section className="loot" aria-labelledby="loot-title">
-        <h3 id="loot-title">Loot</h3>
-        {lootVersion && lootVersion !== version && (
-          <Notice tone="warn">The wiki has no {version.toUpperCase()} loot for this mission. Showing {lootVersion.toUpperCase()}.</Notice>
-        )}
-        {!lootVersion && <p className="muted">{m.lootNote ?? 'The wiki has no loot table for this mission yet.'}</p>}
-        {lootVersion && loot.status === 'loading' && <Loading label="Loading loot" />}
-        {loot.status === 'error' && <LoadError error={loot.error} />}
-        {lootVersion === 'ase' && loot.status === 'ready' && loot.data.ase && <AseLootView sections={loot.data.ase} />}
-        {lootVersion === 'asa' && loot.status === 'ready' && loot.data.asa && <AsaLootView loot={loot.data.asa} />}
-      </section>
+          <section className="loot" aria-labelledby="loot-title">
+            <h3 id="loot-title">Loot</h3>
+            {lootVersion && lootVersion !== version && (
+              <Notice tone="warn">The wiki has no {version.toUpperCase()} loot for this mission. Showing {lootVersion.toUpperCase()}.</Notice>
+            )}
+            {!lootVersion && <p className="muted">{m.lootNote ?? 'The wiki has no loot table for this mission yet.'}</p>}
+            {lootVersion && loot.status === 'loading' && <Loading label="Loading loot" />}
+            {loot.status === 'error' && <LoadError error={loot.error} />}
+            {lootVersion === 'ase' && loot.status === 'ready' && loot.data.ase && <AseLootView sections={loot.data.ase} />}
+            {lootVersion === 'asa' && loot.status === 'ready' && loot.data.asa && <AsaLootView loot={loot.data.asa} />}
+          </section>
 
-      <p className="source">
-        Source: <a href={m.wikiUrl} target="_blank" rel="noreferrer">{m.name} on the ARK Wiki</a>
-      </p>
+          <p className="source">
+            Source: <a href={m.wikiUrl} target="_blank" rel="noreferrer">{m.name} on the ARK Wiki</a>
+          </p>
+        </div>
+      </div>
     </article>
   );
 }

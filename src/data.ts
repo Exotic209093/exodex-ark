@@ -57,7 +57,11 @@ export interface LootEntry {
   items: LootItem[];
 }
 export interface LootSet { name: string; share: number; entryRolls: Range; unique: boolean; entries: LootEntry[] }
-export interface LootSection { difficulty: string; rolls: Range; quality: Range | null; sets: LootSet[] }
+export interface Chance { name: string; chance: number }
+export interface ChanceGroup { label: string | null; chance: number; items: Chance[] }
+/** The wiki's Overview tab: chances are per clear (item share × average rolls). */
+export interface LootOverview { itemsPerClear: number; special: Chance[]; bumped: Chance[]; common: ChanceGroup[] }
+export interface LootSection { difficulty: string; rolls: Range; quality: Range | null; sets: LootSet[]; overview: LootOverview }
 export interface AsaBucket { label: string; items: string[] }
 export interface AsaLoot { signature: AsaBucket[]; alwaysBlueprint: string[]; common: AsaBucket[] }
 export interface MissionLoot { mission: string; source: string | null; ase: LootSection[] | null; asa: AsaLoot | null }
@@ -104,6 +108,11 @@ export const loadItems = () => loadJson<ItemIndex>('items.json');
 export const MAP_NAMES: Record<MapId, string> = { gen1: 'Genesis: Part 1', gen2: 'Genesis: Part 2' };
 export const MAP_SHORT: Record<MapId, string> = { gen1: 'Gen 1', gen2: 'Gen 2' };
 export const VERSION_NAME: Record<Version, string> = { asa: 'Survival Ascended', ase: 'Survival Evolved' };
+
+/** Same style as the ARK Wiki loot tables: always two decimals. */
+export function formatChance(chance: number): string {
+  return `${(chance * 100).toFixed(2)}%`;
+}
 
 export function formatPercent(share: number): string {
   const pct = share * 100;

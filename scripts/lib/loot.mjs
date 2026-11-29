@@ -57,11 +57,15 @@ export function parseAseLoot(text) {
   let section = null;
   let set = null;
   let entry = null;
+  let splitUnique = false;
   for (const rawLine of body.split('\n')) {
     const line = rawLine.trim();
     if (!line.startsWith('|')) continue;
     const content = line.slice(1).trim();
-    if (/^[\w-]+\s*=/.test(content)) continue; // template config like "icon = X"
+    if (/^[\w-]+\s*=/.test(content)) { // template config like "icon = X"
+      if (/^splitUnique\s*=\s*yes\b/i.test(content)) splitUnique = true;
+      continue;
+    }
     const tokens = content.split(',').map((t) => t.trim()).filter(Boolean);
     if (tokens.length === 0) continue;
     const head = tokens[0];
@@ -106,7 +110,84 @@ export function parseAseLoot(text) {
       if (name) entry.items.push({ name, weight: toNumber(head) });
     }
   }
-  return sections.map(finaliseSection);
+  return sections.map((s) => ({ ...finaliseSection(s), overview: overview(s, splitUnique) }));
+}
+
+/**
+ * The wiki's "Overview" numbers, reproduced from Module:LootTable:
+ * chance = item weight share × entry share × set share × average rolls.
+ * Items from sets marked "unique" are this mission's special drops; items in
+ * both a unique set and the shared pool are "bumped" (drop more often here).
+ */
+export function overview(section, splitUnique) {
+  const rollsMid = (section.rolls.min + section.rolls.max) / 2;
+  const setTotal = sum(section.sets.map((s) => s.weight));
+  const special = new Map();
+  const common = new Map();
+  for (const set of section.sets) {
+    const target = splitUnique && set.unique ? special : common;
+    const sub0 = set.weight / setTotal;
+    const entryTotal = sum(set.entries.map((e) => e.weight));
+    for (const entry of set.entries) {
+      const sub1 = entry.weight / entryTotal;
+      const merged = new Map();
+      for (const it of entry.items) merged.set(it.name, (merged.get(it.name) ?? 0) + it.weight);
+      const itemTotal = sum([...merged.values()]);
+      for (const [name, w] of merged) {
+        target.set(name, (target.get(name) ?? 0) + (w / itemTotal) * sub1 * sub0 * rollsMid);
+      }
+    }
+  }
+  const bumped = new Map();
+  for (const [name, chance] of special) {
+    if (common.has(name)) {
+      bumped.set(name, chance + common.get(name));
+      special.delete(name);
+      common.delete(name);
+    }
+  }
+  return {
+    itemsPerClear: rollsMid,
+    special: sortChances(special),
+    bumped: sortChances(bumped),
+    common: sortChances(common),
+  };
+}
+
+function sortChances(map) {
+  return [...map]
+    .map(([name, chance]) => ({ name, chance: Math.round(chance * 1e6) / 1e6 }))
+    .sort((a, b) => b.chance - a.chance || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * Group common drops by item category the way the wiki does: only when there
+ * are 12 or more items, categories sorted by name, "Miscellaneous" last.
+ */
+export function groupByCategory(items, categoryOf) {
+  const total = (list) => Math.round(sum(list.map((i) => i.chance)) * 1e6) / 1e6;
+  if (items.length < 12) return items.length ? [{ label: null, chance: total(items), items }] : [];
+  const groups = new Map();
+  for (const it of items) {
+    const label = categoryOf(it.name) ?? 'Miscellaneous';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(it);
+  }
+  return [...groups]
+    .sort(([a], [b]) => (a === 'Miscellaneous') - (b === 'Miscellaneous') || (a < b ? -1 : a > b ? 1 : 0))
+    .map(([label, list]) => ({ label, chance: total(list), items: list }));
+}
+
+/** Read the GroupRemaps table out of Module:LootTable/i18n. */
+export function parseGroupRemaps(lua) {
+  const names = {};
+  const block = lua.match(/local ItemCategory\s*=\s*\{([\s\S]*?)\}/);
+  for (const m of block?.[1].matchAll(/(\w+)\s*=\s*'([^']+)'/g) ?? []) names[m[1]] = m[2];
+  const remaps = {};
+  for (const m of lua.matchAll(/\["([^"]+)"\]\s*=\s*ItemCategory\.(\w+)/g)) {
+    if (names[m[2]]) remaps[m[1]] = names[m[2]];
+  }
+  return remaps;
 }
 
 /**

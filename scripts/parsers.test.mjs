@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findTemplates, toPlainText, toNumber, itemListNames } from './lib/wikitext.mjs';
-import { parseLootPage, blueprintMode } from './lib/loot.mjs';
+import { parseLootPage, blueprintMode, groupByCategory, parseGroupRemaps } from './lib/loot.mjs';
 import { normaliseMarkers, normaliseSpawns } from './lib/maps.mjs';
 
 test('findTemplates reads nested params and ignores longer template names', () => {
@@ -82,6 +82,53 @@ test('pages without version headings are ASE only', () => {
   const { ase, asa } = parseLootPage(LOOT.split('===ASA===')[0].replace('===ASE===', ''));
   assert.equal(ase.length, 1);
   assert.equal(asa, null);
+});
+
+test('overview splits special, bumped and common drops like Module:LootTable', () => {
+  const page = `{{LootTable
+| splitUnique = yes
+| section, Alpha, rolls:2, quality:5..7
+| set, Mission Loot Set, weight:1, unique
+	| entry, Special, weight:1
+		| 1, Tek Bow
+		| 1, Rex Saddle
+| set, Mission Loot Set, weight:3
+	| entry, Common, weight:1
+		| 1, Rex Saddle
+		| 3, Cloth Hat
+}}`;
+  const [alpha] = parseLootPage(page).ase;
+  const o = alpha.overview;
+  assert.equal(o.itemsPerClear, 2);
+  // Tek Bow: 1/2 item × 1 entry × 1/4 set × 2 rolls = 0.25
+  assert.deepEqual(o.special, [{ name: 'Tek Bow', chance: 0.25 }]);
+  // Rex Saddle: 0.25 (unique set) + 1/4 × 3/4 × 2 = 0.375 -> 0.625
+  assert.deepEqual(o.bumped, [{ name: 'Rex Saddle', chance: 0.625 }]);
+  assert.deepEqual(o.common, [{ name: 'Cloth Hat', chance: 1.125 }]);
+});
+
+test('overview without splitUnique keeps everything common', () => {
+  const [gamma] = parseLootPage(LOOT).ase;
+  assert.equal(gamma.overview.special.length, 0);
+  assert.equal(gamma.overview.bumped.length, 0);
+  assert.ok(gamma.overview.common.some((c) => c.name === 'Electric Prod'));
+});
+
+test('groupByCategory groups 12+ items, Miscellaneous last', () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ name: `Item ${i}`, chance: 0.01 }));
+  const groups = groupByCategory(items, (n) => (n === 'Item 0' ? null : Number(n.split(' ')[1]) % 2 ? 'Weapons' : 'Armor'));
+  assert.deepEqual(groups.map((g) => [g.label, g.items.length]), [['Armor', 5], ['Weapons', 6], ['Miscellaneous', 1]]);
+  assert.equal(groups[1].chance, 0.06);
+  assert.equal(groupByCategory(items.slice(0, 3), () => 'Armor')[0].label, null);
+});
+
+test('parseGroupRemaps reads the i18n Lua table', () => {
+  const lua = `local ItemCategory = {
+    Armor = 'Armor',
+    Weapons = 'Weapons',
+}
+return { GroupRemaps = { ["Flak armor"] = ItemCategory.Armor, ["Guns"] = ItemCategory.Weapons } }`;
+  assert.deepEqual(parseGroupRemaps(lua), { 'Flak armor': 'Armor', Guns: 'Weapons' });
 });
 
 test('blueprintMode', () => {
