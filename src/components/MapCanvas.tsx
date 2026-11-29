@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { clearBackground, getBackground, setBackground } from './bgStore';
+import { assetUrl, type Background, type Point } from '../data';
 
 // Wiki coordinates are latitude (0 top, 100 bottom) and longitude (0 left, 100 right).
 // CRS.Simple has y pointing up, so latitude is negated.
@@ -12,19 +12,31 @@ const Ctx = createContext<MapCtx | null>(null);
 export const useLeaflet = () => useContext(Ctx);
 
 interface Props {
-  /** Key for the viewer's custom background image, e.g. "gen1-ase". */
-  backgroundKey: string;
+  /** Map images from the wiki; the first is shown by default. */
+  backgrounds: Background[];
   children?: ReactNode;
   className?: string;
-  /** Initial view; defaults to the full grid. */
+  /** Initial view; defaults to the full map. */
   focus?: { lat: number; lon: number; zoom: number } | null;
+  /** Initial view as [[lat1, lon1], [lat2, lon2]], e.g. a Fjordur realm. */
+  fit?: [[number, number], [number, number]] | null;
   compact?: boolean;
 }
 
-export default function MapCanvas({ backgroundKey, children, className, focus, compact }: Props) {
+/** The smallest background, which for a sub-area (a realm) frames just that area. */
+export function areaFit(backgrounds: Background[]): Props['fit'] {
+  const size = (b: Background) => Math.abs((b.bounds[1][0] - b.bounds[0][0]) * (b.bounds[1][1] - b.bounds[0][1]));
+  const smallest = [...backgrounds].sort((a, b) => size(a) - size(b))[0];
+  return smallest && size(smallest) < 9000 ? smallest.bounds : null;
+}
+
+export default function MapCanvas({ backgrounds, children, className, focus, fit, compact }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<MapCtx | null>(null);
   const [cursor, setCursor] = useState<{ lat: number; lon: number } | null>(null);
+  const [bgId, setBgId] = useState<string | null>(null);
+  const [grid, setGrid] = useState(false);
+  const bg = backgrounds.find((b) => b.id === bgId) ?? backgrounds[0] ?? null;
 
   useEffect(() => {
     if (!el.current) return;
@@ -40,9 +52,8 @@ export default function MapCanvas({ backgroundKey, children, className, focus, c
       zoomControl: !compact,
       scrollWheelZoom: !compact,
     });
-    map.fitBounds(BOUNDS, { padding: [12, 12] });
+    map.fitBounds(BOUNDS, { padding: [8, 8] });
     const renderer = L.canvas({ padding: 0.5 });
-    drawGrid(map);
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
       const lat = -e.latlng.lat;
       const lon = e.latlng.lng;
@@ -59,20 +70,63 @@ export default function MapCanvas({ backgroundKey, children, className, focus, c
     if (ctx && focus) ctx.map.setView(toLatLng(focus.lat, focus.lon), focus.zoom);
   }, [ctx, focus?.lat, focus?.lon, focus?.zoom]);
 
+  const fitKey = fit ? fit.flat().join(',') : '';
+  useEffect(() => {
+    if (!ctx || !fit) return;
+    ctx.map.fitBounds(L.latLngBounds(toLatLng(fit[0][0], fit[0][1]), toLatLng(fit[1][0], fit[1][1])), { padding: [8, 8] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx, fitKey]);
+
+  // Map image.
+  useEffect(() => {
+    if (!ctx || !bg) return;
+    const [[lat1, lon1], [lat2, lon2]] = bg.bounds;
+    const layer = L.imageOverlay(assetUrl(bg.src), L.latLngBounds(toLatLng(lat1, lon1), toLatLng(lat2, lon2)), {
+      className: 'map-image', interactive: false,
+    }).addTo(ctx.map);
+    layer.bringToBack();
+    return () => { layer.remove(); };
+  }, [ctx, bg?.src, bg?.bounds]);
+
+  // Coordinate grid: always when there is no image, optional over an image.
+  useEffect(() => {
+    if (!ctx || (bg && !grid)) return;
+    const layer = gridLayer();
+    layer.addTo(ctx.map);
+    return () => { layer.remove(); };
+  }, [ctx, bg, grid]);
+
   return (
     <div className={`mapframe${compact ? ' is-compact' : ''} ${className ?? ''}`}>
       <div ref={el} className="mapcanvas" />
-      {ctx && <Ctx.Provider value={ctx}>{children}<BackgroundLayer storeKey={backgroundKey} showControl={!compact} /></Ctx.Provider>}
+      {ctx && <Ctx.Provider value={ctx}>{children}</Ctx.Provider>}
       {!compact && (
-        <div className="map-readout" aria-live="off">
-          {cursor ? <>Lat {cursor.lat.toFixed(1)}  Lon {cursor.lon.toFixed(1)}</> : 'Point at the map for coordinates'}
-        </div>
+        <>
+          <div className="map-controls">
+            {backgrounds.length > 1 && (
+              <div className="segmented" role="group" aria-label="Map style">
+                {backgrounds.map((b) => (
+                  <button key={b.id} aria-pressed={b === bg} onClick={() => setBgId(b.id)}>{b.label}</button>
+                ))}
+              </div>
+            )}
+            {bg && (
+              <label className="map-toggle">
+                <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /> Grid
+              </label>
+            )}
+          </div>
+          <div className="map-readout" aria-live="off">
+            {cursor ? <>Lat {cursor.lat.toFixed(1)}  Lon {cursor.lon.toFixed(1)}</> : 'Point at the map for coordinates'}
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-function drawGrid(map: L.Map) {
+function gridLayer(): L.LayerGroup {
+  const group = L.layerGroup();
   const minor: L.LatLngExpression[][] = [];
   const major: L.LatLngExpression[][] = [];
   for (let v = 0; v <= 100; v += 5) {
@@ -80,88 +134,29 @@ function drawGrid(map: L.Map) {
     target.push([toLatLng(v, 0), toLatLng(v, 100)]);
     target.push([toLatLng(0, v), toLatLng(100, v)]);
   }
-  const pane = map.createPane('grid');
-  pane.style.zIndex = '250';
-  pane.style.pointerEvents = 'none';
-  L.polyline(minor, { pane: 'grid', className: 'grid-minor', interactive: false, weight: 1 }).addTo(map);
-  L.polyline(major, { pane: 'grid', className: 'grid-major', interactive: false, weight: 1 }).addTo(map);
-  L.rectangle(BOUNDS, { pane: 'grid', className: 'grid-edge', fill: false, interactive: false, weight: 1.5 }).addTo(map);
+  group.addLayer(L.polyline(minor, { className: 'grid-minor', interactive: false, weight: 1 }));
+  group.addLayer(L.polyline(major, { className: 'grid-major', interactive: false, weight: 1 }));
   for (let v = 10; v < 100; v += 10) {
-    L.marker(toLatLng(v, 0), { pane: 'grid', interactive: false, icon: L.divIcon({ className: 'grid-label grid-label-lat', html: String(v), iconSize: [24, 12], iconAnchor: [28, 6] }) }).addTo(map);
-    L.marker(toLatLng(0, v), { pane: 'grid', interactive: false, icon: L.divIcon({ className: 'grid-label grid-label-lon', html: String(v), iconSize: [24, 12], iconAnchor: [12, 18] }) }).addTo(map);
+    group.addLayer(L.marker(toLatLng(v, 0), { interactive: false, icon: L.divIcon({ className: 'grid-label', html: String(v), iconSize: [24, 12], iconAnchor: [28, 6] }) }));
+    group.addLayer(L.marker(toLatLng(0, v), { interactive: false, icon: L.divIcon({ className: 'grid-label', html: String(v), iconSize: [24, 12], iconAnchor: [12, 18] }) }));
   }
+  return group;
 }
 
-/** Optional image the viewer supplies, stretched over the 0–100 grid. Never uploaded anywhere. */
-function BackgroundLayer({ storeKey, showControl }: { storeKey: string; showControl: boolean }) {
-  const ctx = useLeaflet();
-  const [url, setUrl] = useState<string | null>(null);
-  const [opacity, setOpacity] = useState(0.55);
-  const [error, setError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let live = true;
-    let made: string | null = null;
-    setUrl(null);
-    getBackground(storeKey).then((blob) => {
-      if (!live || !blob) return;
-      made = URL.createObjectURL(blob);
-      setUrl(made);
-    });
-    return () => { live = false; if (made) URL.revokeObjectURL(made); };
-  }, [storeKey]);
-
-  useEffect(() => {
-    if (!ctx || !url) return;
-    const layer = L.imageOverlay(url, BOUNDS, { opacity, className: 'bg-image', interactive: false }).addTo(ctx.map);
-    layer.bringToBack();
-    return () => { layer.remove(); };
-  }, [ctx, url, opacity]);
-
-  if (!showControl) return null;
-
-  const onFile = async (file: File | undefined) => {
-    setError(null);
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { setError('Choose an image file.'); return; }
-    const saved = await setBackground(storeKey, file);
-    if (!saved) setError('Your browser blocked saving the image, so it will be gone after a reload.');
-    setUrl((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(file); });
-  };
-
-  return (
-    <div className="bg-control">
-      <input ref={input} type="file" accept="image/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
-      {url ? (
-        <>
-          <label className="bg-opacity">
-            <span>Background</span>
-            <input type="range" min={0.1} max={1} step={0.05} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} />
-          </label>
-          <button className="btn-quiet" onClick={() => { clearBackground(storeKey); setUrl(null); }}>Remove</button>
-        </>
-      ) : (
-        <button className="btn-quiet" onClick={() => input.current?.click()} title="Use a map image of your own. It stays in this browser.">
-          Add your own map image
-        </button>
-      )}
-      {error && <p className="bg-error">{error}</p>}
-    </div>
-  );
-}
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Circle markers for many points on the shared canvas renderer. */
-export function PointLayer({ points, color, radius = 3, label }: { points: [number, number][]; color: string; radius?: number; label?: string }) {
+export function PointLayer({ points, color, radius = 3.5, label }: { points: Point[]; color: string; radius?: number; label?: string }) {
   const ctx = useLeaflet();
   useEffect(() => {
     if (!ctx) return;
     const group = L.layerGroup();
-    for (const [lat, lon] of points) {
+    for (const [lat, lon, name] of points) {
       const m = L.circleMarker(toLatLng(lat, lon), {
-        renderer: ctx.renderer, radius, color: 'rgba(255,255,255,0.55)', weight: 0.8, fillColor: color, fillOpacity: 0.95,
+        renderer: ctx.renderer, radius, color: 'rgba(0,0,0,0.75)', weight: 1, fillColor: color, fillOpacity: 1,
       });
-      if (label) m.bindTooltip(`${label}<br>Lat ${lat}  Lon ${lon}`, { direction: 'top', offset: [0, -4] });
+      const title = name ?? label;
+      if (title) m.bindTooltip(`${escapeHtml(title)}<br>Lat ${lat}  Lon ${lon}`, { direction: 'top', offset: [0, -4] });
       group.addLayer(m);
     }
     group.addTo(ctx.map);
@@ -185,7 +180,7 @@ export function PinLayer({ pins, onSelect }: { pins: Pin[]; onSelect?: (key: str
         iconSize: p.active ? [26, 26] : [16, 16],
       });
       const m = L.marker(toLatLng(p.lat, p.lon), { icon, title: p.label, keyboard: !!onSelect, zIndexOffset: p.active ? 1000 : 0 });
-      m.bindTooltip(p.label, { direction: 'top', offset: [0, -8] });
+      m.bindTooltip(escapeHtml(p.label), { direction: 'top', offset: [0, -8] });
       if (onSelect) m.on('click', () => onSelect(p.key));
       group.addLayer(m);
     }
@@ -195,24 +190,28 @@ export function PinLayer({ pins, onSelect }: { pins: Pin[]; onSelect?: (key: str
   return null;
 }
 
-export interface Rect { bounds: [number, number, number, number]; color: string; dashed?: boolean; tooltip?: string }
+/** A spawn shape: a rectangle [lat1, lon1, lat2, lon2] or a point [lat, lon]. */
+export interface SpawnShape { bounds: [number, number, number, number] | [number, number]; color: string; dashed?: boolean; tooltip?: string }
 
-export function RectLayer({ rects }: { rects: Rect[] }) {
+export function SpawnLayer({ shapes }: { shapes: SpawnShape[] }) {
   const ctx = useLeaflet();
   useEffect(() => {
     if (!ctx) return;
     const group = L.layerGroup();
-    for (const r of rects) {
-      const [lat1, lon1, lat2, lon2] = r.bounds;
-      const rect = L.rectangle(L.latLngBounds(toLatLng(lat1, lon1), toLatLng(lat2, lon2)), {
-        renderer: ctx.renderer, color: r.color, weight: 1, fillColor: r.color, fillOpacity: 0.45,
-        dashArray: r.dashed ? '3 3' : undefined,
-      });
-      if (r.tooltip) rect.bindTooltip(r.tooltip, { sticky: true });
-      group.addLayer(rect);
+    for (const s of shapes) {
+      const style = {
+        renderer: ctx.renderer, color: s.color, weight: 2, opacity: 0.9, fillColor: s.color, fillOpacity: 0.55,
+        dashArray: s.dashed ? '4 3' : undefined,
+      };
+      const b = s.bounds;
+      const layer = b.length === 4
+        ? L.rectangle(L.latLngBounds(toLatLng(b[0], b[1]), toLatLng(b[2], b[3])), style)
+        : L.circleMarker(toLatLng(b[0], b[1]), { ...style, radius: 6, color: '#000', weight: 1 });
+      if (s.tooltip) layer.bindTooltip(escapeHtml(s.tooltip).replace(/\n/g, '<br>'), { sticky: true });
+      group.addLayer(layer);
     }
     group.addTo(ctx.map);
     return () => { group.remove(); };
-  }, [ctx, rects]);
+  }, [ctx, shapes]);
   return null;
 }

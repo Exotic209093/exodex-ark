@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import type { Version } from './data';
+import { useEffect, useState } from 'react';
+import { loadIndex, type MapSummary } from './data';
 
 export type Async<T> = { status: 'loading' } | { status: 'error'; error: string } | { status: 'ready'; data: T };
 
@@ -36,8 +36,9 @@ export function useStoredState<T extends string>(key: string, initial: T, allowe
   return [value, set];
 }
 
-export const VersionContext = createContext<{ version: Version; setVersion: (v: Version) => void }>({
-  version: 'asa',
-  setVersion: () => {},
-});
-export const useVersion = () => useContext(VersionContext);
+/** The map list from index.json; null while loading. */
+export function useMaps(): MapSummary[] | null {
+  const index = useAsync(loadIndex, []);
+  if (index.status === 'error') return [];
+  return index.status === 'ready' ? index.data.maps : null;
+}

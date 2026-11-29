@@ -1,26 +1,34 @@
 import { useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { useAsync, useVersion } from '../hooks';
+import { useAsync, useMaps } from '../hooks';
 import {
-  DIFFICULTIES, DIFFICULTY_LABEL, MAP_NAMES, formatDuration, formatNumber, loadLoot, loadMissions,
-  type MapId, type Mission, type Version,
+  DIFFICULTIES, DIFFICULTY_LABEL, formatDuration, formatNumber, loadLoot, loadMissions, loadResources,
+  type Background, type MapId, type Mission,
 } from '../data';
-import { LoadError, Loading, Notice, TypeGlyph, typeLabel } from '../components/Glyphs';
+import { LoadError, Loading, TypeGlyph, typeLabel } from '../components/Glyphs';
 import MapCanvas, { PinLayer } from '../components/MapCanvas';
-import { AsaLootView, AseLootView } from '../components/Loot';
+import { LootView } from '../components/Loot';
+
+/** The map's main-area backgrounds, for mission location maps. */
+function useBackgrounds(map: MapId): Background[] {
+  const res = useAsync(() => loadResources(map), [map]);
+  return res.status === 'ready' ? res.data.areas[0]?.backgrounds ?? [] : [];
+}
 
 export default function Missions() {
   const { map: mapParam, missionId } = useParams();
   const map = mapParam as MapId;
-  const { version } = useVersion();
+  const maps = useMaps();
   const data = useAsync(() => loadMissions(map), [map]);
+  const backgrounds = useBackgrounds(map);
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
 
-  if (map !== 'gen1' && map !== 'gen2') return <Navigate to="/missions/gen1" replace />;
+  const info = maps?.find((m) => m.id === map);
+  if (maps && (!info || info.missions === 0)) return <Navigate to="/missions/gen1" replace />;
 
   const missions = data.status === 'ready' ? data.data.missions : [];
-  const visible = missions.filter((m) => version === 'asa' || !m.asaOnly);
+  const visible = missions;
   const types = [...new Set(visible.map((m) => m.type).filter(Boolean))] as string[];
   const q = query.trim().toLowerCase();
   const filtered = visible.filter((m) =>
@@ -32,10 +40,7 @@ export default function Missions() {
   return (
     <div className={`page missions${selected ? ' has-selection' : ''}`}>
       <header className="page-head">
-        <h1>{MAP_NAMES[map]} missions</h1>
-        {version === 'asa' && map === 'gen2' && (
-          <Notice tone="warn">The ARK Wiki has no Survival Ascended data for {MAP_NAMES.gen2} yet. Rewards below are from Survival Evolved.</Notice>
-        )}
+        <h1>{info?.name ?? ''} missions</h1>
       </header>
 
       <div className="missions-body">
@@ -72,9 +77,9 @@ export default function Missions() {
 
         <section className="mission-detail" aria-live="polite">
           {selected ? (
-            <MissionDetail key={selected.id} map={map} mission={selected} version={version} />
+            <MissionDetail key={selected.id} map={map} mission={selected} backgrounds={backgrounds} />
           ) : data.status === 'ready' ? (
-            <MissionOverview map={map} missions={visible} />
+            <MissionOverview map={map} missions={visible} backgrounds={backgrounds} />
           ) : null}
         </section>
       </div>
@@ -92,17 +97,14 @@ function groupMissions(list: Mission[]): [string, Mission[]][] {
   return [...groups];
 }
 
-function MissionOverview({ map, missions }: { map: MapId; missions: Mission[] }) {
-  const pins = missions.filter((m) => m.lat != null && m.lon != null)
-    .map((m) => ({ lat: m.lat!, lon: m.lon!, label: m.name, key: m.id }));
+function MissionOverview({ map, missions, backgrounds }: { map: MapId; missions: Mission[]; backgrounds: Background[] }) {
+  const pins = useMemo(() => missions.filter((m) => m.lat != null && m.lon != null)
+    .map((m) => ({ lat: m.lat!, lon: m.lon!, label: m.name, key: m.id })), [missions]);
   return (
     <div className="overview">
       <p className="overview-lede">Pick a mission to see its hexagon payout and loot at each difficulty.</p>
       {pins.length > 0 ? (
-        <>
-          <OverviewMap map={map} pins={pins} />
-          <p className="muted small">Mission terminal positions use Survival Evolved coordinates.</p>
-        </>
+        <OverviewMap map={map} pins={pins} backgrounds={backgrounds} />
       ) : (
         <p className="muted">Missions on this map start from terminals, so they have no map positions.</p>
       )}
@@ -110,18 +112,17 @@ function MissionOverview({ map, missions }: { map: MapId; missions: Mission[] })
   );
 }
 
-function OverviewMap({ map, pins }: { map: MapId; pins: { lat: number; lon: number; label: string; key: string }[] }) {
+function OverviewMap({ map, pins, backgrounds }: { map: MapId; pins: { lat: number; lon: number; label: string; key: string }[]; backgrounds: Background[] }) {
   const [go, setGo] = useState<string | null>(null);
   if (go) return <Navigate to={`/missions/${map}/${go}`} />;
   return (
-    <MapCanvas backgroundKey={`${map}-ase`} className="overview-map">
+    <MapCanvas backgrounds={backgrounds} className="overview-map">
       <PinLayer pins={pins} onSelect={setGo} />
     </MapCanvas>
   );
 }
 
-function MissionDetail({ map, mission: m, version }: { map: MapId; mission: Mission; version: Version }) {
-  const lootVersion: Version | null = m.hasLoot[version] ? version : m.hasLoot.ase ? 'ase' : m.hasLoot.asa ? 'asa' : null;
+function MissionDetail({ map, mission: m, backgrounds }: { map: MapId; mission: Mission; backgrounds: Background[] }) {
   const loot = useAsync(() => loadLoot(map, m.id), [map, m.id]);
   const [copied, setCopied] = useState(false);
   const command = m.spi ? `cheat spi ${m.spi}` : null;
@@ -144,7 +145,7 @@ function MissionDetail({ map, mission: m, version }: { map: MapId; mission: Miss
         <aside className="infobox" aria-label="Mission facts">
           <div className="infobox-head">
             <TypeGlyph type={m.type} size={22} />
-            <span>{typeLabel(m.type)} mission{m.asaOnly ? ', ASA only' : ''}</span>
+            <span>{typeLabel(m.type)} mission</span>
           </div>
           <table className="infobox-table">
             <thead>
@@ -177,11 +178,11 @@ function MissionDetail({ map, mission: m, version }: { map: MapId; mission: Miss
             {players && <><dt>Players</dt><dd>{players}</dd></>}
             {m.worldBuff && <><dt>World buff</dt><dd>{m.worldBuff}</dd></>}
             {m.lat != null && m.lon != null && (
-              <><dt>Location</dt><dd>{m.lat} / {m.lon}{version === 'asa' && <span className="muted small"> (ASE coordinates)</span>}</dd></>
+              <><dt>Location</dt><dd>{m.lat} / {m.lon}</dd></>
             )}
           </dl>
           {focus && (
-            <MapCanvas backgroundKey={`${map}-ase`} focus={focus} compact className="infobox-map">
+            <MapCanvas backgrounds={backgrounds} focus={focus} compact className="infobox-map">
               <PinLayer pins={pins} />
             </MapCanvas>
           )}
@@ -204,14 +205,10 @@ function MissionDetail({ map, mission: m, version }: { map: MapId; mission: Miss
 
           <section className="loot" aria-labelledby="loot-title">
             <h3 id="loot-title">Loot</h3>
-            {lootVersion && lootVersion !== version && (
-              <Notice tone="warn">The wiki has no {version.toUpperCase()} loot for this mission. Showing {lootVersion.toUpperCase()}.</Notice>
-            )}
-            {!lootVersion && <p className="muted">{m.lootNote ?? 'The wiki has no loot table for this mission yet.'}</p>}
-            {lootVersion && loot.status === 'loading' && <Loading label="Loading loot" />}
+            {!m.hasLoot && <p className="muted">{m.lootNote ?? 'The wiki has no loot table for this mission yet.'}</p>}
+            {m.hasLoot && loot.status === 'loading' && <Loading label="Loading loot" />}
             {loot.status === 'error' && <LoadError error={loot.error} />}
-            {lootVersion === 'ase' && loot.status === 'ready' && loot.data.ase && <AseLootView sections={loot.data.ase} />}
-            {lootVersion === 'asa' && loot.status === 'ready' && loot.data.asa && <AsaLootView loot={loot.data.asa} />}
+            {m.hasLoot && loot.status === 'ready' && loot.data.sections && <LootView sections={loot.data.sections} />}
           </section>
 
           <p className="source">
