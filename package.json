@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "import:wiki": "node scripts/import-wiki.mjs",
+    "import:creatures": "node scripts/import-creatures.mjs",
     "report": "node scripts/report.mjs",
     "test": "node --test \"scripts/**/*.test.mjs\""
   },
