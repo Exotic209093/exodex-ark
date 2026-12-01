@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useMaps } from '../hooks';
-import { HexMark } from './Glyphs';
+import { HexMark, ToolGlyph } from './Glyphs';
 
 const SECTIONS = [
   { path: 'missions', label: 'Missions' },
@@ -44,17 +44,17 @@ export default function Shell() {
         </div>
         <div id="rail-body" className={`rail-body${open ? ' is-open' : ''}`}>
           <nav aria-label="Sections">
-            <NavLink to="/" end className="rail-link">Item finder</NavLink>
-            <NavLink to="/calculator" className="rail-link">Dino calculator</NavLink>
+            <NavLink to="/" end className="rail-link"><ToolGlyph name="finder" />Item finder</NavLink>
             {SECTIONS.map((s) => (
               <NavLink key={s.path} to={linkFor(s.path)} className={() => `rail-link${section === s.path ? ' active' : ''}`}>
-                {s.label}
+                <ToolGlyph name={s.path} />{s.label}
               </NavLink>
             ))}
+            <NavLink to="/calculator" className="rail-link"><ToolGlyph name="calculator" />Dino calculator</NavLink>
           </nav>
 
           <label className="rail-group">
-            <span className="rail-legend">Map</span>
+            <span className="rail-legend">Current map</span>
             <select className="input" value={currentMap} onChange={(e) => pickMap(e.target.value)} disabled={!maps}>
               {(maps ?? []).map((m) => (
                 <option key={m.id} value={m.id}>{m.name}{section === 'missions' && !m.missions ? ' (no missions)' : ''}</option>

@@ -11,6 +11,7 @@
     "import:wiki": "node scripts/import-wiki.mjs",
     "import:creatures": "node scripts/import-creatures.mjs",
     "report": "node scripts/report.mjs",
+    "thumbs": "node scripts/make-thumbs.mjs",
     "test": "node --test \"scripts/**/*.test.mjs\""
   },
   "dependencies": {
