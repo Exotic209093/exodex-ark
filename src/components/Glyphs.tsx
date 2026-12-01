@@ -54,3 +54,22 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
 export function LoadError({ error }: { error: string }) {
   return <Notice tone="warn">{error}. Refresh the page to try again.</Notice>;
 }
+
+// Line icons for the site's tools: shared by the rail and the home page.
+const TOOL_PATHS = {
+  finder: <><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5.5 5.5" /></>,
+  calculator: <path d="M4 20h16M6.5 20v-6M11 20V8M15.5 20v-9M20 20V4" />,
+  missions: <><polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" /><circle cx="12" cy="12" r="2.6" /></>,
+  resources: <><path d="M12 3l6.5 6L12 21 5.5 9z" /><path d="M5.5 9h13M9.5 9L12 21l2.5-12" /></>,
+  spawns: <><path d="M12 21c-2.6 0-4.2-1.5-4.2-3.6 0-2.4 2.1-4.9 4.2-4.9s4.2 2.5 4.2 4.9c0 2.1-1.6 3.6-4.2 3.6z" /><path d="M12 11V3.5M9 12.2L4 6.5M15 12.2l5-5.7" /></>,
+};
+export type ToolName = keyof typeof TOOL_PATHS;
+
+export function ToolGlyph({ name, size = 20 }: { name: ToolName; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="glyph"
+      fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {TOOL_PATHS[name]}
+    </svg>
+  );
+}

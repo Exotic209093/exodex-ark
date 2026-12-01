@@ -14,6 +14,7 @@ auto-deploys `main`; PRs get protected previews).
 - `npm run import:wiki` regenerates `public/data/` and `public/maps/` from ark.wiki.gg (`-- --refresh` bypasses `.cache/wiki`; images cache in `.cache/images`)
 - `npm run import:creatures` regenerates `public/data/creatures.json` from ARK Smart Breeding's ASE `values.json` (`-- --refresh` re-downloads `.cache/asb-values.json`)
 - `npm run report` prints a data-quality summary per map
+- `npm run thumbs` rebuilds the home-page map thumbnails `public/maps/thumbs/<map>.webp` from each map's drawn background (run after map images change)
 
 ## Verify
 
@@ -25,6 +26,13 @@ Cheapest first: `npm test`, then `npm run typecheck`, then `npm run build`.
 - `scripts/lib/` pure parsers: `wikitext.mjs` (templates), `loot.mjs` (LootTable DSL, Overview math), `maps.mjs` (DataMaps include resolution, backgrounds, markers, spawn data), `wiki.mjs` (batched API client with disk cache), `images.mjs` (download + WebP via sharp).
 - `public/data/` generated JSON, committed: `index.json`, `items.json`, and per map `resources.json` / `spawns.json` (each `{ areas: [...] }`), plus `missions.json` and `loot/<id>.json` for gen1/gen2. `public/maps/*.webp` map images.
 - `src/data.ts` types and loaders. `src/pages/` one per route (`/missions/:map`, `/resources/:map`, `/spawns/:map`). `src/components/MapCanvas.tsx` Leaflet in `CRS.Simple`; wiki lat/lon 0–100 map to `[-lat, lon]`; backgrounds placed by their wiki `at` bounds.
+
+## Design
+
+- Look: a survivor's field dossier. Explorer-note paper and ink (light), "night camp" olive (dark, the default), and a dark jungle-green nav rail with an amber edge that is the same in both themes. Tokens are at the top of `src/styles.css`.
+- Type: Rokkitt (slab) for headings, tabs and the brand; Atkinson Hyperlegible for body text and all numbers.
+- Colour carries meaning: green/blue/red are Gamma/Beta/Alpha only; amber marks hexagons and the current place. Links are ink with an amber underline.
+- Home's map atlas uses the drawn map thumbnails; the tool list and rail share the line icons in `ToolGlyph` (`src/components/Glyphs.tsx`).
 
 ## Wiki data facts
 
