@@ -29,10 +29,10 @@ Cheapest first: `npm test`, then `npm run typecheck`, then `npm run build`.
 
 ## Design
 
-- Look: a survivor's field dossier. Explorer-note paper and ink (light), "night camp" olive (dark, the default), and a dark jungle-green nav rail with an amber edge that is the same in both themes. Tokens are at the top of `src/styles.css`.
-- Type: Rokkitt (slab) for headings, tabs and the brand; Atkinson Hyperlegible for body text and all numbers.
-- Colour carries meaning: green/blue/red are Gamma/Beta/Alpha only; amber marks hexagons and the current place. Links are ink with an amber underline.
-- Home's map atlas uses the drawn map thumbnails; the tool list and rail share the line icons in `ToolGlyph` (`src/components/Glyphs.tsx`).
+- Look: the shared "ARK menu" theme (ARK:SE inventory screen). `src/ark-menu.css` is a verbatim copy of `ark-hub/design/ark-menu.css` (under `E:/My projects/`) (keep values identical; rules in `ark-hub/design/ARK-MENU.md`). `src/styles.css` maps the site onto its `--am-*` tokens: navy backdrop, square corners, thin light-blue outlines, corner brackets on main panels, tool/map cards as item slots, buttons/tabs/cards fill or light up light blue on hover. Dark only, no theme toggle.
+- Type: Barlow Condensed (headings, labels, tabs, buttons, uppercase) and Barlow (body), from `@fontsource/barlow(-condensed)` latin, imported in `src/main.tsx`. No Google Fonts.
+- Colour carries meaning: Gamma/Beta/Alpha = `--am-good`/`--am-accent`/`--am-bad`; amber (`--am-warn`) marks hexagon amounts, hexagon pins and special drops. Light blue is the only accent. Leaflet controls, tooltips and popups are restyled in `styles.css`; map images are untouched.
+- Home's map atlas uses the drawn map thumbnails inside slot cards; the tool list and rail share the line icons in `ToolGlyph` (`src/components/Glyphs.tsx`).
 
 ## Wiki data facts
 
